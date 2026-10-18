@@ -1,0 +1,51 @@
+import { z } from 'zod';
+import { DECLARABLE_RESULT_TYPES, SIDES, TECHNIQUES } from '../domain/types.js';
+
+/**
+ * Operator commands sent over the socket. Every command carries a `clientCmdId`
+ * (so a retry after reconnect is applied once) and the `matchId` the operator
+ * believes is loaded (so a stale screen cannot score on the wrong match).
+ */
+const base = {
+  clientCmdId: z.string().min(8).max(64),
+  matchId: z.number().int().positive(),
+};
+const side = z.enum(SIDES);
+
+export const MAX_TIME_MS = 60 * 60_000;
+
+export const operatorCommandSchema = z.discriminatedUnion('type', [
+  z.object({ ...base, type: z.literal('score'), side, technique: z.enum(TECHNIQUES) }),
+  z.object({ ...base, type: z.literal('hansoku'), side }),
+  z.object({ ...base, type: z.literal('startTimer') }),
+  z.object({ ...base, type: z.literal('stopTimer') }),
+  z.object({
+    ...base,
+    type: z.literal('adjustTime'),
+    deltaMs: z
+      .number()
+      .int()
+      .min(-MAX_TIME_MS)
+      .max(MAX_TIME_MS)
+      .refine((v) => v !== 0, 'deltaMs must not be 0'),
+  }),
+  z.object({ ...base, type: z.literal('setTime'), ms: z.number().int().min(0).max(MAX_TIME_MS) }),
+  z.object({ ...base, type: z.literal('undo') }),
+  z.object({ ...base, type: z.literal('startEncho') }),
+  z.object({
+    ...base,
+    type: z.literal('declareWinner'),
+    side,
+    resultType: z.enum(DECLARABLE_RESULT_TYPES),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  z.object({ ...base, type: z.literal('completeMatch') }),
+]);
+
+export type OperatorCommand = z.infer<typeof operatorCommandSchema>;
+
+export const loadMatchCommandSchema = z.object({
+  clientCmdId: base.clientCmdId,
+  matchId: base.matchId,
+});
+export type LoadMatchCommand = z.infer<typeof loadMatchCommandSchema>;

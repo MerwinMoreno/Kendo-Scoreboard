@@ -1,0 +1,65 @@
+import { DEFAULT_RULES, type RulesConfig } from '../domain/rules.js';
+import type { MatchFormat, Outcome, Phase, PointKind, Side } from '../domain/types.js';
+import { countdownTimer, type TimerState } from '../timer/timer.js';
+
+export interface ScoredPoint {
+  seq: number;
+  side: Side;
+  kind: PointKind;
+  phase: Phase;
+  at: number;
+}
+
+/** One bout between two competitors. An individual match has exactly one bout. */
+export interface BoutState {
+  phase: Phase;
+  timer: TimerState;
+  /** The countdown for the current phase reached zero. */
+  timeExpired: boolean;
+  /** Whether the timer has ever been started in this bout. */
+  started: boolean;
+  /** Chronological. */
+  points: ScoredPoint[];
+  hansoku: Record<Side, number>;
+  declared: Outcome | null;
+}
+
+export interface MatchState {
+  loaded: boolean;
+  format: MatchFormat;
+  rules: RulesConfig;
+  bouts: BoutState[];
+  activeBout: number;
+  completed: boolean;
+  /** Outcome confirmed by `match_completed`. */
+  finalOutcome: Outcome | null;
+  /** Outcome set by an admin edit; takes precedence over everything else. */
+  override: Outcome | null;
+  /** Highest seq in the log, including undone events and undo markers. */
+  lastSeq: number;
+  /** Seqs of applied (not undone) undoable events, oldest first. */
+  undoStack: number[];
+}
+
+export const newBout = (rules: RulesConfig): BoutState => ({
+  phase: 'regulation',
+  timer: countdownTimer(rules.matchTimeMs),
+  timeExpired: false,
+  started: false,
+  points: [],
+  hansoku: { red: 0, white: 0 },
+  declared: null,
+});
+
+export const initialMatchState = (): MatchState => ({
+  loaded: false,
+  format: 'individual',
+  rules: DEFAULT_RULES,
+  bouts: [],
+  activeBout: 0,
+  completed: false,
+  finalOutcome: null,
+  override: null,
+  lastSeq: 0,
+  undoStack: [],
+});
