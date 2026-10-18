@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AdminScreen } from './admin/AdminScreen.js';
 import './index.css';
 import { DisplayScreen } from './screens/DisplayScreen.js';
 import { HomeScreen } from './screens/HomeScreen.js';
@@ -16,6 +17,7 @@ function App() {
       <DisplayScreen courtNumber={courtNumber} />
     );
   }
+  if (/^\/admin\/?$/.test(window.location.pathname)) return <AdminScreen />;
   return <HomeScreen />;
 }
 

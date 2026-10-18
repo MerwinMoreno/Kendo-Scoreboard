@@ -16,11 +16,15 @@ export interface ServerConfig {
   adminPin: string | null;
 }
 
+/** Value of a `--name=value` command-line flag. */
+const flag = (argv: string[], name: string) =>
+  argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+
 export function loadConfig(argv = process.argv, env = process.env): ServerConfig {
   return {
     host: env.HOST ?? '0.0.0.0',
-    port: Number(env.PORT ?? 3000),
-    dbPath: resolve(env.DB_PATH ?? resolve(repoRoot, 'data/kendo.db')),
+    port: Number(flag(argv, 'port') ?? env.PORT ?? 3000),
+    dbPath: resolve(flag(argv, 'db') ?? env.DB_PATH ?? resolve(repoRoot, 'data/kendo.db')),
     webDistDir: resolve(repoRoot, 'web/dist'),
     demo: argv.includes('--demo') || env.DEMO === '1',
     adminPin: env.ADMIN_PIN?.trim() ? env.ADMIN_PIN.trim() : null,

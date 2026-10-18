@@ -13,3 +13,4 @@ export * from './realtime/labels.js';
 export * from './realtime/view-model.js';
 export * from './domain/players.js';
 export * from './api/admin.js';
+export * from './api/queue-order.js';

@@ -89,7 +89,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
       .send({ ok: false, error: { code: 'INTERNAL', message: 'Server error; please retry' } });
   });
 
-  fastify.get('/api/health', async () => ({ ok: true, serverNow: Date.now() }));
+  fastify.get('/api/health', async () => ({
+    ok: true,
+    serverNow: Date.now(),
+    pinRequired: adminPin !== null,
+  }));
   registerAdminRoutes(fastify, admin, adminPin);
 
   const hasWeb = opts.webDistDir !== undefined && existsSync(join(opts.webDistDir, 'index.html'));

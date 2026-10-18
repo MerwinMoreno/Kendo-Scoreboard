@@ -6,6 +6,20 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "start", "-w", "server", "--", "--demo"],
       "port": 3000
+    },
+    {
+      "name": "kendo-server-test",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "start",
+        "-w",
+        "server",
+        "--",
+        "--port=3100",
+        "--db=../data/test-m3.db"
+      ],
+      "port": 3100
     }
   ]
 }

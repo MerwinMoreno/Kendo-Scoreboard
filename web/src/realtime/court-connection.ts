@@ -26,6 +26,7 @@ export interface CourtView {
 const ACK_TIMEOUT_MS = 5_000;
 const CLOCK_SAMPLES = 5;
 const CLOCK_RESYNC_MS = 30_000;
+const JOIN_RETRY_MS = 5_000;
 
 /** crypto.randomUUID needs a secure context; LAN pages are plain http, so build one by hand. */
 export function newCommandId(): string {
@@ -52,6 +53,7 @@ export class CourtConnection {
   };
   private readonly listeners = new Set<() => void>();
   private clockTimer: ReturnType<typeof setInterval> | undefined;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly courtNumber: number,
@@ -65,6 +67,7 @@ export class CourtConnection {
       this.update({ status: 'reconnecting' });
     });
     this.socket.on('court:state', (snapshot) => this.update({ snapshot }));
+    this.socket.on('court:rejoin', () => void this.join());
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -84,6 +87,7 @@ export class CourtConnection {
 
   close(): void {
     clearInterval(this.clockTimer);
+    clearTimeout(this.retryTimer);
     this.clockTimer = undefined;
     this.socket.disconnect();
   }
@@ -117,18 +121,29 @@ export class CourtConnection {
   }
 
   private async onConnect(): Promise<void> {
+    if (await this.join()) await this.syncClock();
+  }
+
+  /** Join the court room. A court that does not exist yet is retried until it does. */
+  private async join(): Promise<boolean> {
+    clearTimeout(this.retryTimer);
     try {
       const res = await this.socket
         .timeout(ACK_TIMEOUT_MS)
         .emitWithAck('court:join', { courtNumber: this.courtNumber, role: this.role });
-      if (res.ok) this.update({ status: 'connected', snapshot: res.data, fatalError: null });
-      else this.update({ status: 'connected', fatalError: res.error.message });
+      if (res.ok) {
+        this.update({ status: 'connected', snapshot: res.data, fatalError: null });
+        return true;
+      }
+      // E.g. no tournament yet: show why, drop any stale state, and try again shortly.
+      this.update({ status: 'connected', snapshot: null, fatalError: res.error.message });
+      this.retryTimer = setTimeout(() => void this.join(), JOIN_RETRY_MS);
+      return false;
     } catch {
-      // Join timed out; Socket.IO will reconnect and we try again.
+      // Join timed out; reconnecting runs onConnect again.
       this.socket.disconnect().connect();
-      return;
+      return false;
     }
-    await this.syncClock();
   }
 
   private async syncClock(): Promise<void> {
