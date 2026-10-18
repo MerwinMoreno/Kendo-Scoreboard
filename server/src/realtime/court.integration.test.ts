@@ -1,0 +1,293 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  activeBout,
+  scoreOf,
+  timerValueMs,
+  type ClientToServerEvents,
+  type CourtSnapshot,
+  type OperatorCommand,
+  type ServerToClientEvents,
+} from '@kendo/shared';
+import { eq } from 'drizzle-orm';
+import { io as connect, type Socket } from 'socket.io-client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createApp, type App } from '../app.js';
+import { courts, matches } from '../db/schema.js';
+import { seedDemoIfEmpty } from '../dev/demo-seed.js';
+
+type Client = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+let dir: string;
+let dbPath: string;
+let app: App;
+let url: string;
+const clients: Client[] = [];
+let cmdCounter = 0;
+const cmdId = () => `test-cmd-${++cmdCounter}-${Date.now()}`;
+
+async function start(): Promise<void> {
+  app = await createApp({ dbPath });
+  await app.fastify.listen({ host: '127.0.0.1', port: 0 });
+  const addr = app.fastify.server.address();
+  if (!addr || typeof addr === 'string') throw new Error('no port');
+  url = `http://127.0.0.1:${addr.port}`;
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'kendo-it-'));
+  dbPath = join(dir, 'it.db');
+  await start();
+  seedDemoIfEmpty(app.db);
+});
+
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.disconnect();
+  await app.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function client(): Client {
+  const c: Client = connect(url, { transports: ['websocket'], reconnection: false });
+  clients.push(c);
+  return c;
+}
+
+async function joinCourt(role: 'operator' | 'display', courtNumber = 1) {
+  const c = client();
+  const res = await c.emitWithAck('court:join', { courtNumber, role });
+  if (!res.ok) throw new Error(res.error.message);
+  return { c, snapshot: res.data };
+}
+
+function nextState(c: Client, pred: (s: CourtSnapshot) => boolean = () => true, ms = 2_000) {
+  return new Promise<CourtSnapshot>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      c.off('court:state', on);
+      reject(new Error('timed out waiting for court:state'));
+    }, ms);
+    const on = (s: CourtSnapshot) => {
+      if (!pred(s)) return;
+      clearTimeout(timer);
+      c.off('court:state', on);
+      resolve(s);
+    };
+    c.on('court:state', on);
+  });
+}
+
+type Cmd = OperatorCommand extends infer C
+  ? C extends OperatorCommand
+    ? Omit<C, 'clientCmdId' | 'matchId'>
+    : never
+  : never;
+
+async function send(c: Client, matchId: number, cmd: Cmd, clientCmdId = cmdId()) {
+  return c.emitWithAck('match:command', { ...cmd, matchId, clientCmdId } as OperatorCommand);
+}
+
+async function operatorWithLoadedMatch() {
+  const op = await joinCourt('operator');
+  const first = op.snapshot.queue[0];
+  if (!first) throw new Error('empty queue');
+  const res = await op.c.emitWithAck('match:load', { matchId: first.id, clientCmdId: cmdId() });
+  expect(res).toEqual({ ok: true, data: undefined });
+  return { ...op, matchId: first.id };
+}
+
+const bout = (s: CourtSnapshot) => {
+  const b = s.current ? activeBout(s.current.state) : null;
+  if (!b) throw new Error('no bout');
+  return b;
+};
+
+describe('joining a court', () => {
+  it('sends the full court state on join', async () => {
+    const { snapshot } = await joinCourt('display');
+    expect(snapshot.court.number).toBe(1);
+    expect(snapshot.current).toBeNull();
+    expect(snapshot.queue).toHaveLength(3);
+    expect(snapshot.queue[0]).toMatchObject({ matchNumber: 1, red: { name: 'Kenji Tanaka' } });
+  });
+
+  it('rejects bad input and unknown courts with clear errors', async () => {
+    const c = client();
+    expect(
+      await c.emitWithAck('court:join', { courtNumber: 'one', role: 'display' } as never),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'VALIDATION' },
+    });
+    expect(await c.emitWithAck('court:join', { courtNumber: 9, role: 'display' })).toMatchObject({
+      ok: false,
+      error: { code: 'COURT_NOT_FOUND' },
+    });
+  });
+
+  it('answers clock pings with server time', async () => {
+    const c = client();
+    const before = Date.now();
+    const serverNow = await c.emitWithAck('time:ping', before);
+    expect(serverNow).toBeGreaterThanOrEqual(before - 50);
+    expect(serverNow).toBeLessThanOrEqual(Date.now() + 50);
+  });
+});
+
+describe('operator commands', () => {
+  it('refuses commands from displays and from sockets that have not joined', async () => {
+    const display = await joinCourt('display');
+    expect(await send(display.c, 1, { type: 'startTimer' })).toMatchObject({
+      error: { code: 'FORBIDDEN' },
+    });
+    expect(await send(client(), 1, { type: 'startTimer' })).toMatchObject({
+      error: { code: 'NOT_JOINED' },
+    });
+  });
+
+  it('loads a match and broadcasts it to the court', async () => {
+    const display = await joinCourt('display');
+    const update = nextState(display.c, (s) => s.current !== null);
+    const { matchId } = await operatorWithLoadedMatch();
+    const s = await update;
+    expect(s.current?.match.id).toBe(matchId);
+    expect(s.current?.state.loaded).toBe(true);
+    expect(s.queue).toHaveLength(2);
+    const row = app.db.select().from(matches).where(eq(matches.id, matchId)).get();
+    expect(row?.status).toBe('in_progress');
+  });
+
+  it('broadcasts every scoring change to the display', async () => {
+    const display = await joinCourt('display');
+    const { c, matchId } = await operatorWithLoadedMatch();
+    const update = nextState(display.c, (s) => s.current !== null && bout(s).points.length === 1);
+    expect(await send(c, matchId, { type: 'score', side: 'red', technique: 'men' })).toMatchObject({
+      ok: true,
+    });
+    const s = await update;
+    expect(bout(s).points[0]).toMatchObject({ side: 'red', kind: 'men' });
+  });
+
+  it('applies a retried command only once', async () => {
+    const { c, matchId } = await operatorWithLoadedMatch();
+    const id = cmdId();
+    await send(c, matchId, { type: 'score', side: 'white', technique: 'kote' }, id);
+    expect(
+      await send(c, matchId, { type: 'score', side: 'white', technique: 'kote' }, id),
+    ).toMatchObject({
+      ok: true,
+    });
+    const { snapshot } = await joinCourt('display');
+    expect(scoreOf(bout(snapshot), 'white')).toBe(1);
+  });
+
+  it('returns errors for invalid or stale commands and keeps serving', async () => {
+    const { c, matchId } = await operatorWithLoadedMatch();
+    expect(
+      await send(c, matchId, { type: 'score', side: 'red', technique: 'hiza' } as never),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'VALIDATION' },
+    });
+    expect(await send(c, matchId + 1, { type: 'startTimer' })).toMatchObject({
+      error: { code: 'WRONG_MATCH' },
+    });
+    expect(await send(c, matchId, { type: 'undo' })).toMatchObject({
+      error: { code: 'NOTHING_TO_UNDO' },
+    });
+    // An emit without an ack callback must not crash the server.
+    c.emit('match:command', { nonsense: true } as never, undefined as never);
+    expect(await send(c, matchId, { type: 'startTimer' })).toMatchObject({ ok: true });
+  });
+
+  it('will not load another match while one is in progress, but will after completion', async () => {
+    const { c, matchId, snapshot } = await operatorWithLoadedMatch();
+    const second = snapshot.queue[1]!.id;
+    expect(
+      await c.emitWithAck('match:load', { matchId: second, clientCmdId: cmdId() }),
+    ).toMatchObject({
+      error: { code: 'COURT_BUSY' },
+    });
+    await send(c, matchId, { type: 'score', side: 'red', technique: 'men' });
+    await send(c, matchId, { type: 'score', side: 'red', technique: 'do' });
+    expect(await send(c, matchId, { type: 'completeMatch' })).toMatchObject({ ok: true });
+
+    const row = app.db.select().from(matches).where(eq(matches.id, matchId)).get();
+    expect(row).toMatchObject({ status: 'completed', winnerSide: 'red', resultType: 'points' });
+    // The finished match stays on screen until the next one is loaded.
+    const court = app.db.select().from(courts).where(eq(courts.number, 1)).get();
+    expect(court?.currentMatchId).toBe(matchId);
+
+    expect(
+      await c.emitWithAck('match:load', { matchId: second, clientCmdId: cmdId() }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('rejects loading a match queued on another court', async () => {
+    const other = await joinCourt('operator', 2);
+    const op = await joinCourt('operator', 1);
+    const foreign = other.snapshot.queue[0]!.id;
+    expect(
+      await op.c.emitWithAck('match:load', { matchId: foreign, clientCmdId: cmdId() }),
+    ).toMatchObject({
+      error: { code: 'WRONG_MATCH' },
+    });
+  });
+});
+
+describe('server-authoritative timer', () => {
+  it('expires the timer on the server and broadcasts it', async () => {
+    const display = await joinCourt('display');
+    const { c, matchId } = await operatorWithLoadedMatch();
+    await send(c, matchId, { type: 'setTime', ms: 300 });
+    const expired = nextState(display.c, (s) => s.current !== null && bout(s).timeExpired);
+    await send(c, matchId, { type: 'startTimer' });
+    const s = await expired;
+    expect(bout(s).timer.running).toBe(false);
+    expect(timerValueMs(bout(s).timer, Date.now())).toBe(0);
+  });
+
+  it('a reconnecting display gets the latest state, including changes it missed', async () => {
+    const { c, matchId } = await operatorWithLoadedMatch();
+    const first = await joinCourt('display');
+    first.c.disconnect();
+    await send(c, matchId, { type: 'startTimer' });
+    await send(c, matchId, { type: 'hansoku', side: 'white' });
+    const again = await joinCourt('display');
+    const b = bout(again.snapshot);
+    expect(b.hansoku.white).toBe(1);
+    expect(b.started).toBe(true);
+  });
+
+  it('keeps a running timer across a server restart', async () => {
+    const { c, matchId } = await operatorWithLoadedMatch();
+    await send(c, matchId, { type: 'startTimer' });
+    const startedAt = bout((await joinCourt('display')).snapshot).timer.startedAt;
+
+    for (const cl of clients.splice(0)) cl.disconnect();
+    await app.close();
+    await start();
+
+    const { snapshot } = await joinCourt('display');
+    expect(snapshot.current?.match.id).toBe(matchId);
+    expect(bout(snapshot).timer).toMatchObject({ running: true, startedAt });
+    expect(timerValueMs(bout(snapshot).timer, Date.now())).toBeLessThan(300_000);
+  });
+
+  it('expires a timer that ran out while the server was down', async () => {
+    const { c, matchId } = await operatorWithLoadedMatch();
+    await send(c, matchId, { type: 'setTime', ms: 200 });
+    await send(c, matchId, { type: 'startTimer' });
+
+    for (const cl of clients.splice(0)) cl.disconnect();
+    app.matches.dispose(); // simulate the process dying before the expiry fired
+    await app.close();
+    await new Promise((r) => setTimeout(r, 300));
+    await start();
+    await new Promise((r) => setTimeout(r, 50));
+
+    const { snapshot } = await joinCourt('display');
+    expect(bout(snapshot).timeExpired).toBe(true);
+    expect(bout(snapshot).timer.running).toBe(false);
+  });
+});

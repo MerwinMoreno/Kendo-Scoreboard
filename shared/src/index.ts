@@ -8,3 +8,5 @@ export * from './reducer/state.js';
 export * from './reducer/selectors.js';
 export * from './reducer/project.js';
 export * from './reducer/decide.js';
+export * from './realtime/protocol.js';
+export * from './realtime/labels.js';

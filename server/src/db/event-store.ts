@@ -37,6 +37,8 @@ export function hasCommand(db: Db, matchId: number, clientCmdId: string): boolea
 export interface AppendOptions {
   courtId: number | null;
   clientCmdId: string | null;
+  /** Runs inside the same transaction, after the projection is refreshed. */
+  afterAppend?: (tx: Db, state: MatchState, newEvents: readonly MatchEvent[]) => void;
 }
 
 /**
@@ -71,6 +73,7 @@ export function appendMatchEvents(
       .set({ stateJson: JSON.stringify(state), lastSeq: state.lastSeq, updatedAt: Date.now() })
       .where(eq(matches.id, matchId))
       .run();
+    opts.afterAppend?.(tx as unknown as Db, state, newEvents);
     return state;
   });
 }
