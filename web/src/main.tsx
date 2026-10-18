@@ -3,10 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { AdminScreen } from './admin/AdminScreen.js';
 import './index.css';
 import { DisplayScreen } from './screens/DisplayScreen.js';
-import { HomeScreen } from './screens/HomeScreen.js';
 import { OperatorScreen } from './screens/OperatorScreen.js';
 
-/** Three fixed routes; not worth a router dependency. */
+/** Court screens by path; everything else (/, /admin) is the admin. No router needed. */
 function App() {
   const court = /^\/court\/(\d+)\/(operator|display)\/?$/.exec(window.location.pathname);
   if (court) {
@@ -17,8 +16,8 @@ function App() {
       <DisplayScreen courtNumber={courtNumber} />
     );
   }
-  if (/^\/admin\/?$/.test(window.location.pathname)) return <AdminScreen />;
-  return <HomeScreen />;
+  // The admin is the home page; /admin stays valid for existing links and bookmarks.
+  return <AdminScreen />;
 }
 
 const root = document.getElementById('root');
