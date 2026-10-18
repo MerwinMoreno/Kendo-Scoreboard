@@ -1,0 +1,186 @@
+import { MATCH_FORMATS, MATCH_STATUSES, RESULT_TYPES, SIDES } from '@kendo/shared';
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
+
+/** All timestamps are epoch milliseconds (server clock). */
+const createdAt = () =>
+  integer('created_at')
+    .notNull()
+    .$defaultFn(() => Date.now());
+
+export const tournaments = sqliteTable('tournaments', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  eventDate: text('event_date'),
+  courtCount: integer('court_count').notNull().default(4),
+  /** Display preferences, e.g. point symbols (Latin letters or kanji). */
+  settingsJson: text('settings_json').notNull().default('{}'),
+  createdAt: createdAt(),
+});
+
+export const courts = sqliteTable(
+  'courts',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    tournamentId: integer('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    name: text('name'),
+    currentMatchId: integer('current_match_id').references((): AnySQLiteColumn => matches.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (t) => [uniqueIndex('courts_tournament_number_uq').on(t.tournamentId, t.number)],
+);
+
+export const divisions = sqliteTable(
+  'divisions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    tournamentId: integer('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** RulesConfig as JSON, validated with rulesConfigSchema on read. */
+    rulesJson: text('rules_json').notNull(),
+    status: text('status', { enum: ['setup', 'bracket_generated', 'in_progress', 'completed'] })
+      .notNull()
+      .default('setup'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('divisions_tournament_idx').on(t.tournamentId)],
+);
+
+export const players = sqliteTable(
+  'players',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    tournamentId: integer('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    dojo: text('dojo').notNull().default(''),
+    rank: text('rank'),
+    notes: text('notes'),
+    /** Lower-cased, accent- and whitespace-normalized "name|dojo" for duplicate detection. */
+    normalizedKey: text('normalized_key').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('players_tournament_key_idx').on(t.tournamentId, t.normalizedKey)],
+);
+
+/** A competitor in a division. Team entries will be added alongside player entries later. */
+export const divisionEntries = sqliteTable(
+  'division_entries',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    divisionId: integer('division_id')
+      .notNull()
+      .references(() => divisions.id, { onDelete: 'cascade' }),
+    playerId: integer('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'restrict' }),
+    seed: integer('seed'),
+    withdrawn: integer('withdrawn', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    index('division_entries_division_idx').on(t.divisionId),
+    uniqueIndex('division_entries_division_player_uq').on(t.divisionId, t.playerId),
+  ],
+);
+
+export const brackets = sqliteTable('brackets', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  divisionId: integer('division_id')
+    .notNull()
+    .unique()
+    .references(() => divisions.id, { onDelete: 'cascade' }),
+  /** Power of two. */
+  size: integer('size').notNull(),
+  seedingMode: text('seeding_mode', { enum: ['random', 'manual'] }).notNull(),
+  generatedAt: integer('generated_at').notNull(),
+});
+
+export const matches = sqliteTable(
+  'matches',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    tournamentId: integer('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    divisionId: integer('division_id').references(() => divisions.id, { onDelete: 'cascade' }),
+    bracketId: integer('bracket_id').references(() => brackets.id, { onDelete: 'cascade' }),
+    /** 1 = first round. */
+    round: integer('round'),
+    /** Position within the round, 0-based. */
+    slot: integer('slot'),
+    format: text('format', { enum: MATCH_FORMATS }).notNull().default('individual'),
+    redEntryId: integer('red_entry_id').references(() => divisionEntries.id),
+    whiteEntryId: integer('white_entry_id').references(() => divisionEntries.id),
+    /** Where the winner goes. */
+    nextMatchId: integer('next_match_id').references((): AnySQLiteColumn => matches.id),
+    nextSide: text('next_side', { enum: SIDES }),
+    courtId: integer('court_id').references(() => courts.id, { onDelete: 'set null' }),
+    queuePosition: integer('queue_position'),
+    status: text('status', { enum: MATCH_STATUSES }).notNull().default('scheduled'),
+    winnerSide: text('winner_side', { enum: SIDES }),
+    resultType: text('result_type', { enum: RESULT_TYPES }),
+    /** Human-facing number shown on the display. */
+    matchNumber: integer('match_number'),
+    /** Cached projection of match_events; always rebuildable from the log. */
+    stateJson: text('state_json'),
+    lastSeq: integer('last_seq').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: integer('updated_at')
+      .notNull()
+      .$defaultFn(() => Date.now()),
+    completedAt: integer('completed_at'),
+  },
+  (t) => [
+    index('matches_division_idx').on(t.divisionId),
+    index('matches_court_queue_idx').on(t.courtId, t.status, t.queuePosition),
+    index('matches_status_idx').on(t.status),
+    index('matches_next_idx').on(t.nextMatchId),
+  ],
+);
+
+/** Append-only event log. Rows are never updated or deleted; undo appends `event_undone`. */
+export const matchEvents = sqliteTable(
+  'match_events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    matchId: integer('match_id')
+      .notNull()
+      .references(() => matches.id, { onDelete: 'cascade' }),
+    courtId: integer('court_id'),
+    seq: integer('seq').notNull(),
+    boutIndex: integer('bout_index').notNull().default(0),
+    type: text('type').notNull(),
+    payloadJson: text('payload_json').notNull(),
+    causedBySeq: integer('caused_by_seq'),
+    /** Idempotency key from the operator's command; null for server-generated events. */
+    clientCmdId: text('client_cmd_id'),
+    at: integer('at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('match_events_match_seq_uq').on(t.matchId, t.seq),
+    index('match_events_cmd_idx').on(t.clientCmdId),
+    index('match_events_court_idx').on(t.courtId),
+  ],
+);
+
+export const backups = sqliteTable('backups', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  path: text('path').notNull(),
+  createdAt: createdAt(),
+  sizeBytes: integer('size_bytes'),
+  ok: integer('ok', { mode: 'boolean' }).notNull(),
+  error: text('error'),
+});

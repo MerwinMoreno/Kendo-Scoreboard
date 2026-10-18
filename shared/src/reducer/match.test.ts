@@ -169,7 +169,7 @@ describe('timer commands', () => {
     const h = new MatchHarness();
     h.ok({ type: 'startTimer' });
     h.advance(42_000);
-    const rebuilt = projectMatch(h.events.map((e) => structuredClone(e)));
+    const rebuilt = projectMatch(h.events.map((e) => JSON.parse(JSON.stringify(e))));
     const later = h.now + 8_000;
     expect(timerValueMs(rebuilt.bouts[0]!.timer, later)).toBe(5 * MIN - 50_000);
   });
@@ -482,7 +482,7 @@ describe('event log integrity', () => {
 
   it('decide does not mutate the state it is given', () => {
     const state = initialMatchState();
-    const frozen = structuredClone(state);
+    const frozen = JSON.parse(JSON.stringify(state));
     decide(state, { type: 'load', rules: DEFAULT_RULES, courtId: 1 }, 0);
     expect(state).toEqual(frozen);
   });
