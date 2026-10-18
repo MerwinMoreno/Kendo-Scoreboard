@@ -1,0 +1,489 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_RULES } from '../domain/rules.js';
+import { timerValueMs } from '../timer/timer.js';
+import { decide } from './decide.js';
+import { projectMatch, undoneSeqs } from './project.js';
+import { canStartEncho, matchOutcome, matchProgress, scoreOf } from './selectors.js';
+import { initialMatchState } from './state.js';
+import { MatchHarness } from './test-harness.js';
+
+const MIN = 60_000;
+
+describe('loading', () => {
+  it('rejects commands before a match is loaded', () => {
+    const h = new MatchHarness({}, false);
+    expect(h.err({ type: 'score', side: 'red', technique: 'men' })).toBe('NOT_LOADED');
+    expect(h.err({ type: 'startTimer' })).toBe('NOT_LOADED');
+    expect(matchProgress(h.state)).toBe('not_loaded');
+  });
+
+  it('snapshots the rules and sets the timer to match time', () => {
+    const h = new MatchHarness({ matchTimeMs: 3 * MIN });
+    expect(h.state.rules.matchTimeMs).toBe(3 * MIN);
+    expect(h.bout.timer).toMatchObject({ mode: 'down', running: false, baseMs: 3 * MIN });
+    expect(matchProgress(h.state)).toBe('ready');
+  });
+
+  it('cannot be loaded twice', () => {
+    const h = new MatchHarness();
+    expect(h.err({ type: 'load', rules: DEFAULT_RULES, courtId: 1 })).toBe('ALREADY_LOADED');
+  });
+});
+
+describe('scoring', () => {
+  it('records the technique and phase of every point', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'kote' });
+    h.ok({ type: 'score', side: 'white', technique: 'tsuki' });
+    expect(h.bout.points.map((p) => [p.side, p.kind, p.phase])).toEqual([
+      ['red', 'kote', 'regulation'],
+      ['white', 'tsuki', 'regulation'],
+    ]);
+    expect(matchOutcome(h.state)).toBeNull();
+  });
+
+  it('first side to two points wins', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.ok({ type: 'score', side: 'white', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'do' });
+    h.ok({ type: 'score', side: 'white', technique: 'kote' });
+    expect(matchOutcome(h.state)).toEqual({ winner: 'white', resultType: 'points', reason: null });
+    expect(matchProgress(h.state)).toBe('decided');
+  });
+
+  it('respects a configured pointsToWin', () => {
+    const h = new MatchHarness({ pointsToWin: 1 });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    expect(matchOutcome(h.state)?.winner).toBe('red');
+  });
+
+  it('rejects further scoring, hansoku and timer start once decided', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    expect(h.err({ type: 'score', side: 'white', technique: 'men' })).toBe('MATCH_DECIDED');
+    expect(h.err({ type: 'hansoku', side: 'white' })).toBe('MATCH_DECIDED');
+    expect(h.err({ type: 'startTimer' })).toBe('MATCH_DECIDED');
+    expect(
+      h.err({ type: 'declareWinner', side: 'white', resultType: 'decision', reason: 'x' }),
+    ).toBe('MATCH_DECIDED');
+  });
+
+  it('stops a running timer when a point is scored (yame)', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(30_000);
+    const events = h.ok({ type: 'score', side: 'red', technique: 'men' });
+    expect(events.map((e) => e.type)).toEqual(['timer_stopped', 'point_scored']);
+    expect(h.bout.timer.running).toBe(false);
+    expect(timerValueMs(h.bout.timer, h.now + 10_000)).toBe(5 * MIN - 30_000);
+  });
+});
+
+describe('time expiry', () => {
+  it('a lead at time expiry wins by time', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    expect(h.bout.timeExpired).toBe(true);
+    expect(matchOutcome(h.state)).toEqual({ winner: 'red', resultType: 'time', reason: null });
+  });
+
+  it('a point at the buzzer can still be entered after time expiry', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    h.ok({ type: 'score', side: 'white', technique: 'kote' });
+    expect(matchOutcome(h.state)).toBeNull();
+    expect(canStartEncho(h.state)).toBe(true);
+  });
+
+  it('expireTimer is rejected before the time is up', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(MIN);
+    expect(h.err({ type: 'expireTimer' })).toBe('NOT_EXPIRED');
+  });
+
+  it('stopping a timer that already ran out marks time as expired', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(6 * MIN);
+    h.ok({ type: 'stopTimer' });
+    expect(h.bout.timeExpired).toBe(true);
+    expect(timerValueMs(h.bout.timer, h.now)).toBe(0);
+  });
+
+  it('cannot start a timer with no time left', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'setTime', ms: 0 });
+    expect(h.err({ type: 'startTimer' })).toBe('TIME_EXPIRED');
+  });
+
+  it('adding time after expiry clears the expired flag', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    h.ok({ type: 'adjustTime', deltaMs: 10_000 });
+    expect(h.bout.timeExpired).toBe(false);
+    h.ok({ type: 'startTimer' });
+  });
+});
+
+describe('timer commands', () => {
+  it('rejects double start and stop when not running', () => {
+    const h = new MatchHarness();
+    expect(h.err({ type: 'stopTimer' })).toBe('TIMER_NOT_RUNNING');
+    h.ok({ type: 'startTimer' });
+    expect(h.err({ type: 'startTimer' })).toBe('TIMER_RUNNING');
+  });
+
+  it('marks the match in progress once the timer starts', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    expect(matchProgress(h.state)).toBe('in_progress');
+  });
+
+  it('adjusts a running timer without stopping it', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(20_000);
+    h.ok({ type: 'adjustTime', deltaMs: -10_000 });
+    expect(h.bout.timer.running).toBe(true);
+    expect(timerValueMs(h.bout.timer, h.now)).toBe(5 * MIN - 30_000);
+  });
+
+  it('rejects a negative adjustment at zero', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'setTime', ms: 0 });
+    expect(h.err({ type: 'adjustTime', deltaMs: -1_000 })).toBe('INVALID');
+  });
+
+  it('survives a restart: state rebuilt from the log has the same running timer', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(42_000);
+    const rebuilt = projectMatch(h.events.map((e) => structuredClone(e)));
+    const later = h.now + 8_000;
+    expect(timerValueMs(rebuilt.bouts[0]!.timer, later)).toBe(5 * MIN - 50_000);
+  });
+});
+
+describe('hansoku', () => {
+  it('the first hansoku gives no point; the second gives the opponent one', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(h.bout.hansoku.red).toBe(1);
+    expect(scoreOf(h.bout, 'white')).toBe(0);
+
+    const events = h.ok({ type: 'hansoku', side: 'red' });
+    expect(events.map((e) => e.type)).toEqual(['hansoku_given', 'hansoku_point']);
+    expect(events[1]!.causedBySeq).toBe(events[0]!.seq);
+    expect(h.bout.hansoku.red).toBe(2);
+    expect(h.bout.points).toMatchObject([{ side: 'white', kind: 'hansoku' }]);
+  });
+
+  it('the fourth hansoku gives a second point and can decide the match', () => {
+    const h = new MatchHarness();
+    for (let i = 0; i < 4; i++) h.ok({ type: 'hansoku', side: 'white' });
+    expect(scoreOf(h.bout, 'red')).toBe(2);
+    expect(matchOutcome(h.state)).toEqual({ winner: 'red', resultType: 'points', reason: null });
+  });
+
+  it('hansoku from each side are counted independently', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'hansoku', side: 'white' });
+    expect(h.bout.points).toHaveLength(0);
+    h.ok({ type: 'hansoku', side: 'white' });
+    expect(h.bout.points).toMatchObject([{ side: 'red', kind: 'hansoku' }]);
+  });
+
+  it('respects a configured hansokuPerPoint', () => {
+    const h = new MatchHarness({ hansokuPerPoint: 3 });
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(h.bout.points).toHaveLength(0);
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(scoreOf(h.bout, 'white')).toBe(1);
+  });
+});
+
+describe('undo', () => {
+  it('reverts the last action and is repeatable', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'white', technique: 'kote' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'undo' });
+    expect(h.bout.hansoku.red).toBe(0);
+    h.ok({ type: 'undo' });
+    expect(h.bout.points.map((p) => p.side)).toEqual(['red']);
+    h.ok({ type: 'undo' });
+    expect(h.bout.points).toHaveLength(0);
+    expect(h.err({ type: 'undo' })).toBe('NOTHING_TO_UNDO');
+  });
+
+  it('never deletes events: the log only grows', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    const before = h.events.length;
+    h.ok({ type: 'undo' });
+    expect(h.events).toHaveLength(before + 1);
+    expect(h.events.at(-1)).toMatchObject({ type: 'event_undone', payload: { targetSeq: 2 } });
+  });
+
+  it('undoing the second hansoku also removes the point it caused', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(scoreOf(h.bout, 'white')).toBe(1);
+    h.ok({ type: 'undo' });
+    expect(h.bout.hansoku.red).toBe(1);
+    expect(scoreOf(h.bout, 'white')).toBe(0);
+    // Giving the hansoku again re-derives the point exactly once.
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(scoreOf(h.bout, 'white')).toBe(1);
+  });
+
+  it('undo of a deciding point reopens the match', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'do' });
+    expect(matchProgress(h.state)).toBe('decided');
+    h.ok({ type: 'undo' });
+    expect(matchOutcome(h.state)).toBeNull();
+    h.ok({ type: 'score', side: 'white', technique: 'men' });
+  });
+
+  it('skips timer start/stop: undo targets the last scoring action', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'startTimer' });
+    h.advance(10_000);
+    h.ok({ type: 'stopTimer' });
+    h.ok({ type: 'undo' });
+    expect(h.bout.points).toHaveLength(0);
+    expect(timerValueMs(h.bout.timer, h.now)).toBe(5 * MIN - 10_000);
+  });
+
+  it('reverts a time adjustment, including on a running timer', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(10_000);
+    h.ok({ type: 'adjustTime', deltaMs: 30_000 });
+    h.advance(5_000);
+    h.ok({ type: 'undo' });
+    expect(h.bout.timer.running).toBe(true);
+    expect(timerValueMs(h.bout.timer, h.now)).toBe(5 * MIN - 15_000);
+  });
+
+  it('reverts a declared winner', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'declareWinner', side: 'white', resultType: 'decision', reason: 'Hantei 2-1' });
+    expect(matchOutcome(h.state)?.resultType).toBe('decision');
+    h.ok({ type: 'undo' });
+    expect(matchOutcome(h.state)).toBeNull();
+  });
+
+  it('is not possible after the match is completed', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'completeMatch' });
+    expect(h.err({ type: 'undo' })).toBe('MATCH_COMPLETED');
+  });
+
+  it('an undo marker is never itself undone', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'white', technique: 'men' });
+    h.ok({ type: 'undo' });
+    h.ok({ type: 'undo' });
+    expect(h.bout.points).toHaveLength(0);
+    expect(h.state.undoStack).toEqual([]);
+  });
+
+  it('resolves undone sets including derived events', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'hansoku', side: 'red' }); // seq 3 hansoku, seq 4 derived point
+    h.ok({ type: 'undo' });
+    expect([...undoneSeqs(h.events)].sort()).toEqual([3, 4]);
+  });
+});
+
+describe('encho', () => {
+  function tiedAtTime(rules = {}) {
+    const h = new MatchHarness(rules);
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'white', technique: 'kote' });
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    return h;
+  }
+
+  it('is only allowed when time has expired with tied points', () => {
+    const h = new MatchHarness();
+    expect(h.err({ type: 'startEncho' })).toBe('ENCHO_NOT_ALLOWED');
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    expect(h.err({ type: 'startEncho' })).toBe('ENCHO_NOT_ALLOWED');
+  });
+
+  it('is allowed at 0-0', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    expect(matchOutcome(h.state)).toBeNull();
+    h.ok({ type: 'startEncho' });
+    expect(h.bout.phase).toBe('encho');
+  });
+
+  it('is not allowed when disabled by the division rules', () => {
+    const h = tiedAtTime({ enchoEnabled: false });
+    expect(h.err({ type: 'startEncho' })).toBe('ENCHO_NOT_ALLOWED');
+    h.ok({ type: 'declareWinner', side: 'red', resultType: 'decision', reason: 'Hantei' });
+  });
+
+  it('defaults to a count-up timer and the first point wins', () => {
+    const h = tiedAtTime();
+    h.ok({ type: 'startEncho' });
+    expect(h.bout.timer).toMatchObject({ mode: 'up', baseMs: 0, running: false });
+    h.ok({ type: 'startTimer' });
+    h.advance(95_000);
+    expect(timerValueMs(h.bout.timer, h.now)).toBe(95_000);
+    h.ok({ type: 'score', side: 'white', technique: 'do' });
+    expect(matchOutcome(h.state)).toEqual({ winner: 'white', resultType: 'encho', reason: null });
+    expect(h.bout.points.at(-1)?.phase).toBe('encho');
+  });
+
+  it('carries hansoku over from regulation time', () => {
+    const h = tiedAtTime();
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'startEncho' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(matchOutcome(h.state)).toEqual({ winner: 'white', resultType: 'encho', reason: null });
+  });
+
+  it('uses a countdown when the division limits encho time', () => {
+    const h = tiedAtTime({ enchoTimeMs: 3 * MIN });
+    h.ok({ type: 'startEncho' });
+    expect(h.bout.timer).toMatchObject({ mode: 'down', baseMs: 3 * MIN });
+    h.ok({ type: 'startTimer' });
+    h.advance(3 * MIN);
+    h.ok({ type: 'expireTimer' });
+    expect(matchOutcome(h.state)).toBeNull();
+    expect(canStartEncho(h.state)).toBe(false);
+    h.ok({ type: 'declareWinner', side: 'red', resultType: 'decision', reason: 'Hantei 3-0' });
+    expect(matchOutcome(h.state)?.winner).toBe('red');
+  });
+
+  it('can only be started once', () => {
+    const h = tiedAtTime();
+    h.ok({ type: 'startEncho' });
+    expect(h.err({ type: 'startEncho' })).toBe('ENCHO_NOT_ALLOWED');
+  });
+
+  it('undoing encho restores regulation phase and expired time', () => {
+    const h = tiedAtTime();
+    h.ok({ type: 'startEncho' });
+    h.ok({ type: 'undo' });
+    expect(h.bout.phase).toBe('regulation');
+    expect(h.bout.timeExpired).toBe(true);
+    expect(canStartEncho(h.state)).toBe(true);
+  });
+});
+
+describe('declaring and completing', () => {
+  it('requires a reason to declare a winner', () => {
+    const h = new MatchHarness();
+    expect(
+      h.err({ type: 'declareWinner', side: 'red', resultType: 'decision', reason: '  ' }),
+    ).toBe('INVALID');
+  });
+
+  it('records forfeit with its reason', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.advance(1_000);
+    const events = h.ok({
+      type: 'declareWinner',
+      side: 'white',
+      resultType: 'forfeit',
+      reason: 'Red injured',
+    });
+    expect(events[0]!.type).toBe('timer_stopped');
+    expect(matchOutcome(h.state)).toEqual({
+      winner: 'white',
+      resultType: 'forfeit',
+      reason: 'Red injured',
+    });
+  });
+
+  it('cannot complete without an outcome', () => {
+    const h = new MatchHarness();
+    expect(h.err({ type: 'completeMatch' })).toBe('NO_OUTCOME');
+  });
+
+  it('completes with a snapshot of the outcome and freezes the match', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'startTimer' });
+    h.advance(5 * MIN);
+    h.ok({ type: 'expireTimer' });
+    const [completed] = h.ok({ type: 'completeMatch' });
+    expect(completed).toMatchObject({
+      type: 'match_completed',
+      payload: { outcome: { winner: 'red', resultType: 'time' } },
+    });
+    expect(matchProgress(h.state)).toBe('completed');
+    expect(h.err({ type: 'score', side: 'white', technique: 'men' })).toBe('MATCH_COMPLETED');
+    expect(h.err({ type: 'startTimer' })).toBe('MATCH_COMPLETED');
+  });
+
+  it('admin result override takes precedence and works on unloaded matches', () => {
+    const h = new MatchHarness({}, false);
+    h.ok({
+      type: 'adminSetResult',
+      outcome: { winner: 'red', resultType: 'admin', reason: 'White did not show' },
+      note: 'fusen',
+    });
+    expect(matchProgress(h.state)).toBe('completed');
+    expect(matchOutcome(h.state)?.winner).toBe('red');
+    expect(h.err({ type: 'load', rules: DEFAULT_RULES, courtId: 1 })).toBe('MATCH_COMPLETED');
+  });
+});
+
+describe('event log integrity', () => {
+  it('assigns consecutive seqs across batches', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'startTimer' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    h.ok({ type: 'hansoku', side: 'red' });
+    expect(h.events.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('rejects out-of-order logs', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    expect(() => projectMatch([...h.events].reverse())).toThrow(/out of order/);
+  });
+
+  it('decide does not mutate the state it is given', () => {
+    const state = initialMatchState();
+    const frozen = structuredClone(state);
+    decide(state, { type: 'load', rules: DEFAULT_RULES, courtId: 1 }, 0);
+    expect(state).toEqual(frozen);
+  });
+});
