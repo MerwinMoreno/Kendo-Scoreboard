@@ -65,6 +65,75 @@ export const assignCourtSchema = z.object({ courtId: id.nullable() });
 export type AssignCourt = z.input<typeof assignCourtSchema>;
 
 export const idParamSchema = z.object({ id: z.coerce.number().int().positive() });
+export const entryParamSchema = z.object({
+  id: z.coerce.number().int().positive(),
+  entryId: z.coerce.number().int().positive(),
+});
+
+export const importCsvSchema = z.object({
+  /** Raw CSV (or tab-separated) text. */
+  csv: z.string().max(1_000_000, 'The file is too large'),
+});
+export type ImportCsv = z.input<typeof importCsvSchema>;
+
+export interface ImportResultDto {
+  created: number;
+  enrolled: number;
+  skipped: number;
+  divisionsCreated: number;
+}
+
+export const addEntriesSchema = z.object({ playerIds: z.array(id).min(1).max(1000) });
+export type AddEntries = z.input<typeof addEntriesSchema>;
+
+export const seedsSchema = z.object({
+  seeds: z.array(z.object({ entryId: id, seed: z.number().int().min(1).max(1000).nullable() })),
+});
+export type Seeds = z.input<typeof seedsSchema>;
+
+export const generateBracketSchema = z.object({ mode: z.enum(['random', 'manual']) });
+export type GenerateBracket = z.input<typeof generateBracketSchema>;
+
+/** Change who fights in a match that has not started. */
+export const setPlayersSchema = z
+  .object({
+    redEntryId: id.nullable(),
+    whiteEntryId: id.nullable(),
+    note: z.string().trim().max(500).default(''),
+  })
+  .refine((v) => v.redEntryId === null || v.redEntryId !== v.whiteEntryId, {
+    message: 'Red and white must be different',
+    path: ['whiteEntryId'],
+  });
+export type SetPlayers = z.input<typeof setPlayersSchema>;
+
+/** Set or correct a match result. */
+export const setResultSchema = z.object({
+  winner: z.enum(['red', 'white']),
+  reason: z.string().trim().min(1, 'A reason is required').max(500),
+});
+export type SetResult = z.input<typeof setResultSchema>;
+
+export interface EntryDto {
+  id: number;
+  playerId: number;
+  name: string;
+  dojo: string;
+  seed: number | null;
+  /** Matches this entry is in; entries in matches cannot be removed. */
+  matchCount: number;
+}
+
+export interface BracketDto {
+  size: number;
+  seedingMode: 'random' | 'manual';
+  generatedAt: number;
+  rounds: { round: number; label: string; matches: AdminMatchDto[] }[];
+  /** Entrants added or removed since the bracket was generated. */
+  entriesChanged: boolean;
+  /** Whether any match has been played, which blocks regenerating. */
+  started: boolean;
+}
 
 export interface TournamentDto {
   id: number;
@@ -89,10 +158,16 @@ export interface DivisionDto {
   name: string;
   rules: RulesConfig;
   matchCount: number;
+  entryCount: number;
+  hasBracket: boolean;
 }
 
 export interface AdminMatchDto extends MatchSummary {
   divisionId: number | null;
+  bracketId: number | null;
+  slot: number | null;
+  /** Whether events exist (it has been loaded on a court). */
+  started: boolean;
   courtId: number | null;
   courtNumber: number | null;
   queuePosition: number | null;

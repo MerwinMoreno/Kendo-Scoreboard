@@ -25,6 +25,8 @@ export interface MatchSummary {
   matchNumber: number | null;
   divisionName: string | null;
   round: number | null;
+  /** "Final", "Semi-final"... for bracket matches. */
+  roundLabel: string | null;
   status: MatchStatus;
   red: CompetitorInfo | null;
   white: CompetitorInfo | null;

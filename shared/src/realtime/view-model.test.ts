@@ -9,6 +9,7 @@ const summary: MatchSummary = {
   matchNumber: 7,
   divisionName: 'Open',
   round: 1,
+  roundLabel: 'Final',
   status: 'in_progress',
   red: { entryId: 1, name: 'Aka Player', dojo: 'Dojo A' },
   white: { entryId: 2, name: 'Shiro Player', dojo: 'Dojo B' },
