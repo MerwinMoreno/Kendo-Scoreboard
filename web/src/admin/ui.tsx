@@ -81,8 +81,10 @@ export function Field({
   );
 }
 
-export const inputClass =
-  'min-h-11 w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 text-base text-neutral-50 focus:border-emerald-500 focus:outline-none';
+/** Input styling without a width, for controls that set their own. */
+export const inputBaseClass =
+  'min-h-11 rounded-lg border border-neutral-700 bg-neutral-900 px-3 text-base text-neutral-50 focus:border-emerald-500 focus:outline-none';
+export const inputClass = `${inputBaseClass} w-full`;
 
 export function Card({
   title,

@@ -9,7 +9,16 @@ import type {
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { MatchEditor } from './MatchEditor.js';
-import { Button, Card, Empty, ErrorText, Field, inputClass, useAction } from './ui.js';
+import {
+  Button,
+  Card,
+  Empty,
+  ErrorText,
+  Field,
+  inputBaseClass,
+  inputClass,
+  useAction,
+} from './ui.js';
 
 /** Entrants, seeding and the bracket for one division at a time. */
 export function BracketsTab({
@@ -133,7 +142,7 @@ function BracketActions({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select
-        className={`${inputClass} min-h-9 w-auto text-sm`}
+        className={`${inputBaseClass} min-h-9 text-sm`}
         aria-label="Seeding"
         value={mode}
         onChange={(e) => setMode(e.target.value as SeedingMode)}
@@ -214,7 +223,7 @@ function EntrantsCard({
               {entries.map((e) => (
                 <li key={e.id} className="flex items-center gap-2 py-1.5">
                   <input
-                    className={`${inputClass} min-h-9 w-16 text-center`}
+                    className={`${inputBaseClass} min-h-9 w-16 shrink-0 text-center`}
                     inputMode="numeric"
                     aria-label={`Seed for ${e.name}`}
                     placeholder="–"
