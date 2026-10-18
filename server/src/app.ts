@@ -101,12 +101,20 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   const hasWeb = opts.webDistDir !== undefined && existsSync(join(opts.webDistDir, 'index.html'));
   if (hasWeb && opts.webDistDir) {
-    await fastify.register(fastifyStatic, { root: opts.webDistDir, wildcard: false });
+    // Serve files dynamically (wildcard) so a rebuilt web app works without a restart.
+    // index.html is never cached, so screens pick up new builds on reload; hashed assets can be.
+    await fastify.register(fastifyStatic, {
+      root: opts.webDistDir,
+      // @fastify/static 10 passes the Fastify reply here.
+      setHeaders: (reply: { header: (k: string, v: string) => unknown }, path: string) => {
+        if (path.endsWith('.html')) reply.header('cache-control', 'no-cache');
+      },
+    });
   }
   fastify.setNotFoundHandler((req, reply) => {
     const path = req.url.split('?')[0] ?? '';
     if (hasWeb && req.method === 'GET' && (path === '/' || SPA_ROUTE.test(path))) {
-      return reply.sendFile('index.html');
+      return reply.header('cache-control', 'no-cache').sendFile('index.html');
     }
     return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
   });

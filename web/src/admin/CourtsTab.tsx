@@ -193,6 +193,7 @@ function MatchLabel({ match: m }: { match: MatchSummary }) {
       <p className="text-xs text-neutral-400">
         {m.matchNumber !== null && `Match ${m.matchNumber}`}
         {m.divisionName && ` · ${m.divisionName}`}
+        {m.roundLabel && ` · ${m.roundLabel}`}
       </p>
       <p className="truncate">
         <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>

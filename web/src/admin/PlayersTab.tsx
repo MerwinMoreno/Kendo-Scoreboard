@@ -1,6 +1,7 @@
 import type { PlayerDto } from '@kendo/shared';
 import { useMemo, useState } from 'react';
 import { api, ApiFailure } from './api.js';
+import { ImportPanel } from './ImportPanel.js';
 import { Button, Card, Empty, ErrorText, Field, inputClass, useAction } from './ui.js';
 
 interface Draft {
@@ -43,69 +44,72 @@ export function PlayersTab({ players }: { players: PlayerDto[] }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
-      <Card title="Add player">
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit(false);
-          }}
-        >
-          <Field label="Name">
-            <input
-              className={inputClass}
-              value={draft.name}
-              autoFocus
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          </Field>
-          <Field label="Dojo / club" hint="Kept after adding, for entering a whole club">
-            <input
-              className={inputClass}
-              value={draft.dojo}
-              onChange={(e) => setDraft({ ...draft, dojo: e.target.value })}
-            />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Rank (optional)">
+      <div className="flex flex-col gap-4">
+        <Card title="Add player">
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit(false);
+            }}
+          >
+            <Field label="Name">
               <input
                 className={inputClass}
-                value={draft.rank}
-                placeholder="e.g. 2 dan"
-                onChange={(e) => setDraft({ ...draft, rank: e.target.value })}
+                value={draft.name}
+                autoFocus
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
             </Field>
-            <Field label="Notes (optional)">
+            <Field label="Dojo / club" hint="Kept after adding, for entering a whole club">
               <input
                 className={inputClass}
-                value={draft.notes}
-                onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                value={draft.dojo}
+                onChange={(e) => setDraft({ ...draft, dojo: e.target.value })}
               />
             </Field>
-          </div>
-          {duplicate && (
-            <div className="rounded-lg border border-amber-500 bg-amber-500/10 p-3 text-sm">
-              <p className="mb-2">
-                <strong>{duplicate.name}</strong>
-                {duplicate.dojo && ` (${duplicate.dojo})`} is already registered. Add another player
-                with the same name anyway?
-              </p>
-              <div className="flex gap-2">
-                <Button size="sm" tone="primary" onClick={() => submit(true)}>
-                  Add anyway
-                </Button>
-                <Button size="sm" tone="ghost" onClick={() => setDuplicate(null)}>
-                  Cancel
-                </Button>
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Rank (optional)">
+                <input
+                  className={inputClass}
+                  value={draft.rank}
+                  placeholder="e.g. 2 dan"
+                  onChange={(e) => setDraft({ ...draft, rank: e.target.value })}
+                />
+              </Field>
+              <Field label="Notes (optional)">
+                <input
+                  className={inputClass}
+                  value={draft.notes}
+                  onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                />
+              </Field>
             </div>
-          )}
-          <ErrorText error={add.error} />
-          <Button type="submit" tone="primary" disabled={add.pending || !draft.name.trim()}>
-            Add player
-          </Button>
-        </form>
-      </Card>
+            {duplicate && (
+              <div className="rounded-lg border border-amber-500 bg-amber-500/10 p-3 text-sm">
+                <p className="mb-2">
+                  <strong>{duplicate.name}</strong>
+                  {duplicate.dojo && ` (${duplicate.dojo})`} is already registered. Add another
+                  player with the same name anyway?
+                </p>
+                <div className="flex gap-2">
+                  <Button size="sm" tone="primary" onClick={() => submit(true)}>
+                    Add anyway
+                  </Button>
+                  <Button size="sm" tone="ghost" onClick={() => setDuplicate(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+            <ErrorText error={add.error} />
+            <Button type="submit" tone="primary" disabled={add.pending || !draft.name.trim()}>
+              Add player
+            </Button>
+          </form>
+        </Card>
+        <ImportPanel />
+      </div>
 
       <Card
         title={`Players (${players.length})`}

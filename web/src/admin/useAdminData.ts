@@ -31,6 +31,8 @@ export function useAdminData(enabled: boolean) {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
+  /** Increments after every refresh; lets panels with their own fetches follow along. */
+  const [version, setVersion] = useState(0);
   const inFlight = useRef<Promise<void> | null>(null);
   const again = useRef(false);
 
@@ -57,6 +59,7 @@ export function useAdminData(enabled: boolean) {
         }
         setLoadError(null);
         setLoaded(true);
+        setVersion((v) => v + 1);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : 'Could not load data');
       }
@@ -90,5 +93,5 @@ export function useAdminData(enabled: boolean) {
     };
   }, [enabled, reload]);
 
-  return { data, loaded, loadError, live, reload };
+  return { data, loaded, loadError, live, reload, version };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiFailure, serverInfo, storedPin, storePin } from './api.js';
+import { BracketsTab } from './BracketsTab.js';
 import { CourtsTab } from './CourtsTab.js';
 import { DivisionsTab } from './DivisionsTab.js';
 import { MatchesTab } from './MatchesTab.js';
@@ -10,6 +11,7 @@ import { useAdminData } from './useAdminData.js';
 
 const TABS = [
   ['courts', 'Courts'],
+  ['brackets', 'Brackets'],
   ['matches', 'Matches'],
   ['players', 'Players'],
   ['divisions', 'Divisions'],
@@ -52,7 +54,7 @@ export function AdminScreen() {
 }
 
 function Admin() {
-  const { data, loaded, loadError, live } = useAdminData(true);
+  const { data, loaded, loadError, live, version } = useAdminData(true);
   const [tab, setTab] = useState<Tab>(tabFromHash);
 
   useEffect(() => {
@@ -119,6 +121,8 @@ function Admin() {
           </div>
         ) : tab === 'courts' ? (
           <CourtsTab board={data.board} courts={t.courts} unassigned={unassigned} />
+        ) : tab === 'brackets' ? (
+          <BracketsTab divisions={data.divisions} players={data.players} version={version} />
         ) : tab === 'matches' ? (
           <MatchesTab
             matches={data.matches}

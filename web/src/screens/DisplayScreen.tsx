@@ -124,6 +124,7 @@ function Header({ courtNumber, match }: { courtNumber: number; match: MatchSumma
       <span className="text-neutral-300">
         {match.matchNumber !== null && `Match ${match.matchNumber}`}
         {match.divisionName && ` · ${match.divisionName}`}
+        {match.roundLabel && ` · ${match.roundLabel}`}
       </span>
     </header>
   );
@@ -177,7 +178,8 @@ function SidePanel({ side }: { side: SideView }) {
 function NextLine({ next }: { next: MatchSummary }) {
   return (
     <p className="text-[2.5vw] text-neutral-300">
-      Next{next.matchNumber !== null && ` · Match ${next.matchNumber}`}:{' '}
+      Next{next.matchNumber !== null && ` · Match ${next.matchNumber}`}
+      {next.roundLabel && ` · ${next.roundLabel}`}:{' '}
       <span className="font-semibold text-red-400">{next.red?.name ?? 'TBD'}</span>
       {' vs '}
       <span className="font-semibold text-white">{next.white?.name ?? 'TBD'}</span>

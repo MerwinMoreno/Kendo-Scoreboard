@@ -7,6 +7,7 @@ import {
   type PlayerDto,
 } from '@kendo/shared';
 import { useMemo, useState } from 'react';
+import { MatchEditor } from './MatchEditor.js';
 import { api } from './api.js';
 import { Button, Card, Empty, ErrorText, Field, inputClass, useAction } from './ui.js';
 
@@ -65,12 +66,16 @@ export function MatchesTab({
 
 function MatchRow({ match: m }: { match: AdminMatchDto }) {
   const del = useAction();
+  const [editing, setEditing] = useState(false);
   const waiting = m.status === 'scheduled' || m.status === 'on_deck';
   const winner = m.winnerSide ? m[m.winnerSide] : null;
   return (
     <tr>
       <td className="py-2 pr-2 font-mono">{m.matchNumber}</td>
-      <td className="pr-2">{m.divisionName}</td>
+      <td className="pr-2">
+        {m.divisionName}
+        {m.roundLabel && <span className="block text-xs text-neutral-400">{m.roundLabel}</span>}
+      </td>
       <td className="pr-2 text-red-400">{m.red?.name ?? 'TBD'}</td>
       <td className="pr-2">{m.white?.name ?? 'TBD'}</td>
       <td className="pr-2">{m.courtNumber ?? '—'}</td>
@@ -79,8 +84,12 @@ function MatchRow({ match: m }: { match: AdminMatchDto }) {
           ? `${winner?.name ?? sideName(m.winnerSide)} won · ${RESULT_LABELS[m.resultType]}`
           : STATUS_LABELS[m.status]}
       </td>
-      <td className="text-right">
-        {waiting && (
+      <td className="text-right whitespace-nowrap">
+        <Button size="sm" onClick={() => setEditing(true)}>
+          Edit
+        </Button>
+        {editing && <MatchEditor match={m} onClose={() => setEditing(false)} />}
+        {waiting && m.bracketId === null && (
           <Button
             size="sm"
             tone="ghost"

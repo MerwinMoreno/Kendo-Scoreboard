@@ -63,6 +63,7 @@ export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
             <span className="text-lg text-neutral-400">
               {match.match.matchNumber !== null && `Match ${match.match.matchNumber}`}
               {match.match.divisionName && ` · ${match.match.divisionName}`}
+              {match.match.roundLabel && ` · ${match.match.roundLabel}`}
             </span>
           )}
         </div>
@@ -326,6 +327,7 @@ function QueuePanel({
               <p className="text-sm text-neutral-400">
                 {m.matchNumber !== null && `Match ${m.matchNumber}`}
                 {m.divisionName && ` · ${m.divisionName}`}
+                {m.roundLabel && ` · ${m.roundLabel}`}
               </p>
               <p className="truncate text-lg">
                 <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>

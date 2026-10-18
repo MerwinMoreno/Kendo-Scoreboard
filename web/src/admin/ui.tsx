@@ -122,3 +122,35 @@ export function Empty({ children }: { children: ReactNode }) {
 /** "m:ss" ↔ ms helpers for rule inputs. */
 export const msToMinutes = (ms: number) => Math.round((ms / 60_000) * 100) / 100;
 export const minutesToMs = (min: number) => Math.round(min * 60_000);
+
+export function Modal({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-20 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-label={title}
+        className="flex w-full max-w-xl flex-col gap-4 rounded-2xl border border-neutral-800 bg-neutral-900 p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-xl font-bold">{title}</h2>
+          <Button tone="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
