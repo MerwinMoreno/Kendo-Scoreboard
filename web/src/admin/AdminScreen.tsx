@@ -3,6 +3,7 @@ import { api, ApiFailure, serverInfo, storedPin, storePin } from './api.js';
 import { BracketsTab } from './BracketsTab.js';
 import { CourtsTab } from './CourtsTab.js';
 import { DivisionsTab } from './DivisionsTab.js';
+import { HistoryTab } from './HistoryTab.js';
 import { MatchesTab } from './MatchesTab.js';
 import { PlayersTab } from './PlayersTab.js';
 import { CreateTournamentForm, SetupTab } from './SetupTab.js';
@@ -13,6 +14,7 @@ const TABS = [
   ['courts', 'Courts'],
   ['brackets', 'Brackets'],
   ['matches', 'Matches'],
+  ['history', 'History'],
   ['players', 'Players'],
   ['divisions', 'Divisions'],
   ['setup', 'Setup'],
@@ -130,8 +132,10 @@ function Admin() {
             divisions={data.divisions}
             courts={t.courts}
           />
+        ) : tab === 'history' ? (
+          <HistoryTab divisions={data.divisions} version={version} />
         ) : tab === 'players' ? (
-          <PlayersTab players={data.players} />
+          <PlayersTab players={data.players} version={version} />
         ) : tab === 'divisions' ? (
           <DivisionsTab divisions={data.divisions} />
         ) : (

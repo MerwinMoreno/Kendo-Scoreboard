@@ -1,6 +1,7 @@
 import type { PlayerDto } from '@kendo/shared';
 import { useMemo, useState } from 'react';
 import { api, ApiFailure } from './api.js';
+import { MatchLogDialog, PlayerHistoryDialog } from './HistoryDialogs.js';
 import { ImportPanel } from './ImportPanel.js';
 import { Button, Card, Empty, ErrorText, Field, inputClass, useAction } from './ui.js';
 
@@ -13,7 +14,9 @@ interface Draft {
 
 const blank = (dojo = ''): Draft => ({ name: '', dojo, rank: '', notes: '' });
 
-export function PlayersTab({ players }: { players: PlayerDto[] }) {
+export function PlayersTab({ players, version }: { players: PlayerDto[]; version: number }) {
+  const [historyOf, setHistoryOf] = useState<number | null>(null);
+  const [logOf, setLogOf] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft>(blank());
   const [duplicate, setDuplicate] = useState<PlayerDto | null>(null);
   const [filter, setFilter] = useState('');
@@ -131,17 +134,44 @@ export function PlayersTab({ players }: { players: PlayerDto[] }) {
               editingId === p.id ? (
                 <PlayerEditor key={p.id} player={p} onDone={() => setEditingId(null)} />
               ) : (
-                <PlayerRow key={p.id} player={p} onEdit={() => setEditingId(p.id)} />
+                <PlayerRow
+                  key={p.id}
+                  player={p}
+                  onEdit={() => setEditingId(p.id)}
+                  onHistory={() => setHistoryOf(p.id)}
+                />
               ),
             )}
           </ul>
         )}
       </Card>
+      {historyOf !== null && (
+        <PlayerHistoryDialog
+          playerId={historyOf}
+          version={version}
+          onClose={() => setHistoryOf(null)}
+          onOpenMatch={(id) => {
+            setHistoryOf(null);
+            setLogOf(id);
+          }}
+        />
+      )}
+      {logOf !== null && (
+        <MatchLogDialog matchId={logOf} version={version} onClose={() => setLogOf(null)} />
+      )}
     </div>
   );
 }
 
-function PlayerRow({ player, onEdit }: { player: PlayerDto; onEdit: () => void }) {
+function PlayerRow({
+  player,
+  onEdit,
+  onHistory,
+}: {
+  player: PlayerDto;
+  onEdit: () => void;
+  onHistory: () => void;
+}) {
   const del = useAction();
   return (
     <li className="flex flex-wrap items-center gap-3 py-2">
@@ -158,6 +188,9 @@ function PlayerRow({ player, onEdit }: { player: PlayerDto; onEdit: () => void }
         </p>
       </div>
       <ErrorText error={del.error} />
+      <Button size="sm" onClick={onHistory}>
+        History
+      </Button>
       <Button size="sm" onClick={onEdit}>
         Edit
       </Button>

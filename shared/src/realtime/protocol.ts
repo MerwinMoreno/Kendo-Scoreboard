@@ -15,6 +15,7 @@ export type JoinCourt = z.infer<typeof joinCourtSchema>;
 
 export interface CompetitorInfo {
   entryId: number;
+  playerId: number;
   name: string;
   dojo: string;
 }

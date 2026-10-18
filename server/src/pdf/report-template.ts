@@ -97,7 +97,7 @@ function bracketHtml(bracket: BracketDto, byId: Map<number, MatchHistoryDto>): s
         const bye = m.resultType === 'bye';
         const line = (side: 'red' | 'white') => {
           const won = m.status === 'completed' && m.winnerSide === side && !bye;
-          return `<div class="line ${side}${won ? ' won' : ''}">${name(m[side], bye ? 'bye' : '')}</div>`;
+          return `<div class="line ${side}${won ? ' won' : ''}">${name(m[side], bye ? 'bye' : 'TBD')}</div>`;
         };
         const meta = bye
           ? 'bye'

@@ -68,9 +68,11 @@ export function selectMatches(db: Executor, where: SQL | undefined): AdminMatchD
       resultType: matches.resultType,
       completedAt: matches.completedAt,
       redEntryId: matches.redEntryId,
+      redPlayerId: redPlayer.id,
       redName: redPlayer.name,
       redDojo: redPlayer.dojo,
       whiteEntryId: matches.whiteEntryId,
+      whitePlayerId: whitePlayer.id,
       whiteName: whitePlayer.name,
       whiteDojo: whitePlayer.dojo,
     })
@@ -106,12 +108,22 @@ export function selectMatches(db: Executor, where: SQL | undefined): AdminMatchD
       resultType: r.resultType,
       completedAt: r.completedAt,
       red:
-        r.redEntryId !== null && r.redName !== null
-          ? { entryId: r.redEntryId, name: r.redName, dojo: r.redDojo ?? '' }
+        r.redEntryId !== null && r.redName !== null && r.redPlayerId !== null
+          ? {
+              entryId: r.redEntryId,
+              playerId: r.redPlayerId,
+              name: r.redName,
+              dojo: r.redDojo ?? '',
+            }
           : null,
       white:
-        r.whiteEntryId !== null && r.whiteName !== null
-          ? { entryId: r.whiteEntryId, name: r.whiteName, dojo: r.whiteDojo ?? '' }
+        r.whiteEntryId !== null && r.whiteName !== null && r.whitePlayerId !== null
+          ? {
+              entryId: r.whiteEntryId,
+              playerId: r.whitePlayerId,
+              name: r.whiteName,
+              dojo: r.whiteDojo ?? '',
+            }
           : null,
     }));
 }

@@ -10,6 +10,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { MatchEditor } from './MatchEditor.js';
+import { ReportButtons } from './ReportButtons.js';
 import {
   Button,
   Card,
@@ -38,20 +39,23 @@ export function BracketsTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="max-w-sm">
-        <Field label="Division">
-          <select
-            className={inputClass}
-            value={selected.id}
-            onChange={(e) => setDivisionId(Number(e.target.value))}
-          >
-            {divisions.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} ({d.entryCount} entrant{d.entryCount === 1 ? '' : 's'})
-              </option>
-            ))}
-          </select>
-        </Field>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-full max-w-sm">
+          <Field label="Division">
+            <select
+              className={inputClass}
+              value={selected.id}
+              onChange={(e) => setDivisionId(Number(e.target.value))}
+            >
+              {divisions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.entryCount} entrant{d.entryCount === 1 ? '' : 's'})
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <ReportButtons divisionId={selected.id} />
       </div>
       <DivisionBracket key={selected.id} division={selected} players={players} version={version} />
     </div>

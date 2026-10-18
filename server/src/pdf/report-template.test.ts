@@ -2,7 +2,12 @@ import { DEFAULT_RULES, type BracketDto, type MatchHistoryDto } from '@kendo/sha
 import { describe, expect, it } from 'vitest';
 import { bracketStandings, pageSize, renderDivisionReport } from './report-template.js';
 
-const person = (id: number, name: string) => ({ entryId: id, name, dojo: 'Metro Ken' });
+const person = (id: number, name: string) => ({
+  entryId: id,
+  playerId: id,
+  name,
+  dojo: 'Metro Ken',
+});
 
 function match(
   id: number,

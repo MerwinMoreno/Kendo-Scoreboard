@@ -1,6 +1,7 @@
 import { DEFAULT_RULES, formatClock, type DivisionDto, type RulesConfig } from '@kendo/shared';
 import { useState } from 'react';
 import { api } from './api.js';
+import { ReportButtons } from './ReportButtons.js';
 import {
   Button,
   Card,
@@ -94,6 +95,7 @@ function DivisionRow({ division: d, onEdit }: { division: DivisionDto; onEdit: (
         </p>
       </div>
       <ErrorText error={del.error} />
+      <ReportButtons divisionId={d.id} />
       <Button size="sm" onClick={onEdit}>
         Edit
       </Button>
