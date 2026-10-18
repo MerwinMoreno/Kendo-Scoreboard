@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiFailure, serverInfo, storedPin, storePin } from './api.js';
+import { ArchiveTab } from './ArchiveTab.js';
 import { BracketsTab } from './BracketsTab.js';
 import { CourtsTab } from './CourtsTab.js';
 import { DivisionsTab } from './DivisionsTab.js';
@@ -18,12 +19,16 @@ const TABS = [
   ['players', 'Players'],
   ['divisions', 'Divisions'],
   ['setup', 'Setup'],
+  ['archive', 'Archive'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-const tabFromHash = (): Tab => {
-  const h = window.location.hash.slice(1);
-  return TABS.some(([id]) => id === h) ? (h as Tab) : 'courts';
+/** '#players' → players; '#archive/12' → archive, viewing tournament 12. */
+const routeFromHash = (): { tab: Tab; archiveId: number | null } => {
+  const [first = '', second] = window.location.hash.slice(1).split('/');
+  const tab = TABS.some(([id]) => id === first) ? (first as Tab) : 'courts';
+  const archiveId = tab === 'archive' && second && /^\d+$/.test(second) ? Number(second) : null;
+  return { tab, archiveId };
 };
 
 export function AdminScreen() {
@@ -57,10 +62,11 @@ export function AdminScreen() {
 
 function Admin() {
   const { data, loaded, loadError, live, version } = useAdminData(true);
-  const [tab, setTab] = useState<Tab>(tabFromHash);
+  const [route, setRoute] = useState(routeFromHash);
+  const { tab, archiveId } = route;
 
   useEffect(() => {
-    const onHash = () => setTab(tabFromHash());
+    const onHash = () => setRoute(routeFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -121,6 +127,8 @@ function Admin() {
               <CreateTournamentForm />
             </Card>
           </div>
+        ) : tab === 'archive' ? (
+          <ArchiveTab version={version} openId={archiveId} />
         ) : tab === 'courts' ? (
           <CourtsTab board={data.board} courts={t.courts} unassigned={unassigned} />
         ) : tab === 'brackets' ? (

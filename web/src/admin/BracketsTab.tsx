@@ -389,7 +389,7 @@ function EntrantsCard({
 }
 
 /** Rounds as columns, matches spaced so each lines up between the two that feed it. */
-function BracketView({
+export function BracketView({
   bracket,
   onSelect,
 }: {

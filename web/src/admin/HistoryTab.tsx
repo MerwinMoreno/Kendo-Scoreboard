@@ -7,7 +7,16 @@ import { Card, Empty, ErrorText, inputBaseClass, useAction } from './ui.js';
 type StatusFilter = 'all' | 'completed' | 'in_progress' | 'waiting';
 
 /** Everything that has been played (or is waiting), with drill-down into players and matches. */
-export function HistoryTab({ divisions, version }: { divisions: DivisionDto[]; version: number }) {
+export function HistoryTab({
+  divisions,
+  version,
+  tournamentId,
+}: {
+  divisions: DivisionDto[];
+  version: number;
+  /** A past tournament to show; omitted means the current one. */
+  tournamentId?: number;
+}) {
   const [matches, setMatches] = useState<MatchHistoryDto[]>([]);
   const [divisionId, setDivisionId] = useState('');
   const [status, setStatus] = useState<StatusFilter>('completed');
@@ -18,8 +27,10 @@ export function HistoryTab({ divisions, version }: { divisions: DivisionDto[]; v
   const run = load.run;
 
   useEffect(() => {
-    void run(async () => setMatches(await api<MatchHistoryDto[]>('GET', '/api/history')));
-  }, [version, run]);
+    const url =
+      tournamentId === undefined ? '/api/history' : `/api/history?tournament=${tournamentId}`;
+    void run(async () => setMatches(await api<MatchHistoryDto[]>('GET', url)));
+  }, [version, run, tournamentId]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
