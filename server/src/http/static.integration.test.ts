@@ -47,3 +47,35 @@ describe('serving the web app', () => {
     }
   });
 });
+
+describe('shutting down', () => {
+  it('closes promptly even with screens still connected', async () => {
+    const { io: connect } = await import('socket.io-client');
+    const http = await import('node:http');
+    await app.fastify.listen({ host: '127.0.0.1', port: 0 });
+    const addr = app.fastify.server.address();
+    if (!addr || typeof addr === 'string') throw new Error('no port');
+    const url = `http://127.0.0.1:${addr.port}`;
+
+    // A connected screen and an idle keep-alive HTTP connection, as browsers leave them.
+    const screen = connect(url, { transports: ['websocket'], reconnection: false });
+    // Browsers start on HTTP long-polling; a pending poll must not hold up shutdown.
+    const poller = connect(url, { transports: ['polling'], reconnection: false });
+    await Promise.all(
+      [screen, poller].map((s) => new Promise<void>((resolve) => s.on('connect', () => resolve()))),
+    );
+    const agent = new http.Agent({ keepAlive: true });
+    await new Promise<void>((resolve) =>
+      http.get(`${url}/api/health`, { agent }, (res) => res.resume().on('end', () => resolve())),
+    );
+
+    const started = Date.now();
+    await app.close();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    screen.disconnect();
+    poller.disconnect();
+    agent.destroy();
+    // afterEach closes again; make that a no-op on a fresh app.
+    app = await createApp({ dbPath: join(dir, 's2.db') });
+  });
+});
