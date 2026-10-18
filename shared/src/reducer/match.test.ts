@@ -487,3 +487,31 @@ describe('event log integrity', () => {
     expect(state).toEqual(frozen);
   });
 });
+
+describe('admin player changes', () => {
+  it('are logged before loading and leave scoring state untouched', () => {
+    const h = new MatchHarness({}, false);
+    const [e] = h.ok({
+      type: 'adminSetPlayers',
+      before: { red: 1, white: 2 },
+      after: { red: 2, white: 1 },
+      note: 'swap',
+    });
+    expect(e).toMatchObject({ type: 'admin_edit', payload: { kind: 'players_changed' } });
+    expect(h.state.loaded).toBe(false);
+    h.ok({ type: 'load', rules: DEFAULT_RULES, courtId: 1 });
+    expect(h.state.undoStack).toEqual([]);
+  });
+
+  it('are refused once the match is loaded', () => {
+    const h = new MatchHarness();
+    expect(
+      h.err({
+        type: 'adminSetPlayers',
+        before: { red: 1, white: 2 },
+        after: { red: 2, white: 1 },
+        note: '',
+      }),
+    ).toBe('MATCH_STARTED');
+  });
+});

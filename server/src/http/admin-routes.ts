@@ -1,7 +1,16 @@
 import { timingSafeEqual } from 'node:crypto';
-import { idParamSchema } from '@kendo/shared';
+import {
+  entryParamSchema,
+  idParamSchema,
+  setPlayersSchema,
+  setResultSchema,
+  type Ack,
+} from '@kendo/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AdminService } from '../services/admin-service.js';
+import type { BracketService } from '../services/bracket-service.js';
+import type { ImportService } from '../services/import-service.js';
+import type { MatchService } from '../services/match-service.js';
 import { HttpError, parse } from './errors.js';
 
 export const PIN_HEADER = 'x-admin-pin';
@@ -21,9 +30,26 @@ const ok = <T>(data: T) => ({ ok: true as const, data });
  * Admin REST API. Reads are open (so displays and spectators on the LAN never need a
  * PIN); every change requires the admin PIN when one is configured.
  */
+export interface AdminServices {
+  admin: AdminService;
+  brackets: BracketService;
+  imports: ImportService;
+  matches: MatchService;
+}
+
+/** Match-service results are Acks; turn failures into HTTP errors. */
+function unwrap(res: Ack) {
+  if (!res.ok) {
+    const status =
+      res.error.code === 'MATCH_NOT_FOUND' ? 404 : res.error.code === 'VALIDATION' ? 400 : 409;
+    throw new HttpError(status, res.error.code, res.error.message);
+  }
+  return ok(null);
+}
+
 export function registerAdminRoutes(
   app: FastifyInstance,
-  admin: AdminService,
+  { admin, brackets, imports, matches }: AdminServices,
   adminPin: string | null,
 ): void {
   app.addHook('preHandler', async (req) => {
@@ -65,6 +91,36 @@ export function registerAdminRoutes(
   app.post('/api/matches/:id/court', async (req) => ok(admin.assignCourt(idOf(req), req.body)));
   app.delete('/api/matches/:id', async (req) => {
     admin.deleteMatch(idOf(req));
+    return ok(null);
+  });
+  app.put('/api/matches/:id/players', async (req) => {
+    const input = parse(setPlayersSchema, req.body);
+    return unwrap(
+      matches.adminSetPlayers(idOf(req), input.redEntryId, input.whiteEntryId, input.note),
+    );
+  });
+  app.put('/api/matches/:id/result', async (req) => {
+    const input = parse(setResultSchema, req.body);
+    return unwrap(matches.adminSetResult(idOf(req), input.winner, input.reason));
+  });
+
+  app.post('/api/players/import/preview', async (req) => ok(imports.preview(req.body)));
+  app.post('/api/players/import/commit', async (req) => ok(imports.commit(req.body)));
+
+  app.get('/api/divisions/:id/entries', async (req) => ok(brackets.listEntries(idOf(req))));
+  app.post('/api/divisions/:id/entries', async (req) =>
+    ok(brackets.addEntries(idOf(req), req.body)),
+  );
+  app.delete('/api/divisions/:id/entries/:entryId', async (req) => {
+    const p = parse(entryParamSchema, req.params);
+    brackets.removeEntry(p.id, p.entryId);
+    return ok(null);
+  });
+  app.put('/api/divisions/:id/seeds', async (req) => ok(brackets.setSeeds(idOf(req), req.body)));
+  app.get('/api/divisions/:id/bracket', async (req) => ok(brackets.getBracket(idOf(req))));
+  app.post('/api/divisions/:id/bracket', async (req) => ok(brackets.generate(idOf(req), req.body)));
+  app.delete('/api/divisions/:id/bracket', async (req) => {
+    brackets.deleteBracket(idOf(req));
     return ok(null);
   });
 }

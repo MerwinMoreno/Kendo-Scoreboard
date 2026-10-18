@@ -10,6 +10,8 @@ import { registerAdminRoutes } from './http/admin-routes.js';
 import { HttpError } from './http/errors.js';
 import { ADMIN_ROOM, broadcastCourt, registerSockets, type IoServer } from './realtime/sockets.js';
 import { AdminService } from './services/admin-service.js';
+import { BracketService } from './services/bracket-service.js';
+import { ImportService } from './services/import-service.js';
 import { currentTournamentId } from './services/court-queries.js';
 import { MatchService } from './services/match-service.js';
 
@@ -50,11 +52,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   const notifyAdmins = () => io.to(ADMIN_ROOM).emit('admin:changed');
 
+  /** Refresh the given court screens (all if omitted) and nudge admin screens. */
+  const notifyChange = (courtIds?: number[]) => {
+    for (const id of courtIds ?? allCourtIds(db)) broadcastCourt(io, db, id);
+    notifyAdmins();
+  };
+
   const matches = new MatchService(db, {
-    onCourtChanged: (courtId) => {
-      broadcastCourt(io, db, courtId);
-      notifyAdmins();
-    },
+    onCourtChanged: (courtId) => notifyChange(courtId === null ? [] : [courtId]),
     log: fastify.log,
   });
 
@@ -62,11 +67,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     pinRequired: adminPin !== null,
     // Court ids change with a new tournament or court count; screens must rejoin.
     onCourtsChanged: () => io.emit('court:rejoin'),
-    onChanged: (courtIds) => {
-      const ids = courtIds ?? allCourtIds(db);
-      for (const id of ids) broadcastCourt(io, db, id);
-      notifyAdmins();
-    },
+    onChanged: notifyChange,
   });
 
   registerSockets(io, db, matches, fastify.log, adminPin);
@@ -94,7 +95,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
     serverNow: Date.now(),
     pinRequired: adminPin !== null,
   }));
-  registerAdminRoutes(fastify, admin, adminPin);
+  const brackets = new BracketService(db, { onChanged: notifyChange });
+  const imports = new ImportService(db, () => notifyChange([]));
+  registerAdminRoutes(fastify, { admin, brackets, imports, matches }, adminPin);
 
   const hasWeb = opts.webDistDir !== undefined && existsSync(join(opts.webDistDir, 'index.html'));
   if (hasWeb && opts.webDistDir) {

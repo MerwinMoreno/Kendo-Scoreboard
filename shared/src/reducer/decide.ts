@@ -26,7 +26,14 @@ export type MatchCommand =
   | { type: 'startEncho' }
   | { type: 'declareWinner'; side: Side; resultType: DeclarableResultType; reason: string }
   | { type: 'completeMatch' }
-  | { type: 'adminSetResult'; outcome: Outcome; note: string };
+  | { type: 'adminSetResult'; outcome: Outcome; note: string }
+  /** Log a change of competitors; the match row itself is updated by the server. */
+  | { type: 'adminSetPlayers'; before: EntryPair; after: EntryPair; note: string };
+
+export interface EntryPair {
+  red: number | null;
+  white: number | null;
+}
 
 export type DecideErrorCode =
   | 'NOT_LOADED'
@@ -40,6 +47,7 @@ export type DecideErrorCode =
   | 'NOTHING_TO_UNDO'
   | 'ENCHO_NOT_ALLOWED'
   | 'NO_OUTCOME'
+  | 'MATCH_STARTED'
   | 'INVALID';
 
 export interface DecideError {
@@ -94,6 +102,19 @@ export function decide(state: MatchState, cmd: MatchCommand, now: number): Decid
 
   if (cmd.type === 'adminSetResult') {
     batch.add('admin_edit', { kind: 'set_result', outcome: cmd.outcome, note: cmd.note });
+    return batch.result();
+  }
+
+  if (cmd.type === 'adminSetPlayers') {
+    if (state.loaded || state.completed || state.override) {
+      return fail('MATCH_STARTED', 'Players can only be changed before the match is loaded');
+    }
+    batch.add('admin_edit', {
+      kind: 'players_changed',
+      before: cmd.before,
+      after: cmd.after,
+      note: cmd.note,
+    });
     return batch.result();
   }
 

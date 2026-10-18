@@ -1,5 +1,6 @@
 import {
   projectMatch,
+  roundLabel,
   type AdminMatchDto,
   type CourtInfo,
   type CourtSnapshot,
@@ -8,9 +9,17 @@ import {
 } from '@kendo/shared';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
-import type { Db } from '../db/client.js';
+import type { Db, Executor } from '../db/client.js';
 import { loadMatchEvents } from '../db/event-store.js';
-import { courts, divisionEntries, divisions, matches, players, tournaments } from '../db/schema.js';
+import {
+  brackets,
+  courts,
+  divisionEntries,
+  divisions,
+  matches,
+  players,
+  tournaments,
+} from '../db/schema.js';
 
 /** The MVP runs one tournament at a time: the most recently created one. */
 export function currentTournamentId(db: Db): number | null {
@@ -40,14 +49,17 @@ const redPlayer = alias(players, 'red_player');
 const whitePlayer = alias(players, 'white_player');
 
 /** Matches with player, division and court details, in queue order. */
-export function selectMatches(db: Db, where: SQL | undefined): AdminMatchDto[] {
+export function selectMatches(db: Executor, where: SQL | undefined): AdminMatchDto[] {
   return db
     .select({
       id: matches.id,
       matchNumber: matches.matchNumber,
       divisionId: matches.divisionId,
       divisionName: divisions.name,
+      bracketId: matches.bracketId,
+      bracketSize: brackets.size,
       round: matches.round,
+      slot: matches.slot,
       status: matches.status,
       courtId: matches.courtId,
       courtNumber: courts.number,
@@ -63,6 +75,7 @@ export function selectMatches(db: Db, where: SQL | undefined): AdminMatchDto[] {
     })
     .from(matches)
     .leftJoin(divisions, eq(divisions.id, matches.divisionId))
+    .leftJoin(brackets, eq(brackets.id, matches.bracketId))
     .leftJoin(courts, eq(courts.id, matches.courtId))
     .leftJoin(redEntry, eq(redEntry.id, matches.redEntryId))
     .leftJoin(redPlayer, eq(redPlayer.id, redEntry.playerId))
@@ -76,7 +89,14 @@ export function selectMatches(db: Db, where: SQL | undefined): AdminMatchDto[] {
       matchNumber: r.matchNumber,
       divisionId: r.divisionId,
       divisionName: r.divisionName,
+      bracketId: r.bracketId,
       round: r.round,
+      roundLabel:
+        r.round !== null && r.bracketSize !== null
+          ? roundLabel(r.round, Math.log2(r.bracketSize))
+          : null,
+      slot: r.slot,
+      started: (r.status === 'in_progress' || r.status === 'completed') && r.resultType !== 'bye',
       status: r.status,
       courtId: r.courtId,
       courtNumber: r.courtNumber,
@@ -100,6 +120,7 @@ const toSummary = (m: AdminMatchDto): MatchSummary => ({
   matchNumber: m.matchNumber,
   divisionName: m.divisionName,
   round: m.round,
+  roundLabel: m.roundLabel,
   status: m.status,
   red: m.red,
   white: m.white,

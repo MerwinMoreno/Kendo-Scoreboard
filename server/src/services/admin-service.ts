@@ -17,9 +17,17 @@ import {
   queueOrderSchema,
   updateTournamentSchema,
 } from '@kendo/shared';
-import { and, asc, count, eq, inArray, max, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, max, ne, or, type SQL } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client.js';
-import { courts, divisionEntries, divisions, matches, players, tournaments } from '../db/schema.js';
+import {
+  brackets,
+  courts,
+  divisionEntries,
+  divisions,
+  matches,
+  players,
+  tournaments,
+} from '../db/schema.js';
 import { conflict, HttpError, notFound, parse } from '../http/errors.js';
 import {
   courtQueue,
@@ -225,16 +233,38 @@ export class AdminService {
       this.db
         .select({ divisionId: matches.divisionId, n: count() })
         .from(matches)
-        .where(eq(matches.tournamentId, t.id))
+        .where(
+          and(
+            eq(matches.tournamentId, t.id),
+            or(isNull(matches.resultType), ne(matches.resultType, 'bye')),
+          ),
+        )
         .groupBy(matches.divisionId)
         .all()
         .map((r) => [r.divisionId, r.n]),
+    );
+    const entryCounts = new Map(
+      this.db
+        .select({ divisionId: divisionEntries.divisionId, n: count() })
+        .from(divisionEntries)
+        .groupBy(divisionEntries.divisionId)
+        .all()
+        .map((r) => [r.divisionId, r.n]),
+    );
+    const withBracket = new Set(
+      this.db
+        .select({ divisionId: brackets.divisionId })
+        .from(brackets)
+        .all()
+        .map((b) => b.divisionId),
     );
     return rows.map((d) => ({
       id: d.id,
       name: d.name,
       rules: rulesConfigSchema.parse(JSON.parse(d.rulesJson)),
       matchCount: counts.get(d.id) ?? 0,
+      entryCount: entryCounts.get(d.id) ?? 0,
+      hasBracket: withBracket.has(d.id),
     }));
   }
 
@@ -247,7 +277,14 @@ export class AdminService {
       .returning()
       .get();
     this.opts.onChanged([]);
-    return { id: d.id, name: d.name, rules: input.rules, matchCount: 0 };
+    return {
+      id: d.id,
+      name: d.name,
+      rules: input.rules,
+      matchCount: 0,
+      entryCount: 0,
+      hasBracket: false,
+    };
   }
 
   /** Rule changes apply to matches loaded afterwards; loaded matches keep their snapshot. */
@@ -284,11 +321,12 @@ export class AdminService {
 
   // ---- matches & queues -------------------------------------------------------
 
+  /** Every real match (byes are only shown in the bracket), in match-number order. */
   listMatches(): AdminMatchDto[] {
     const t = this.requireTournament();
-    return selectMatches(this.db, eq(matches.tournamentId, t.id)).sort(
-      (a, b) => (a.matchNumber ?? 0) - (b.matchNumber ?? 0),
-    );
+    return selectMatches(this.db, eq(matches.tournamentId, t.id))
+      .filter((m) => m.resultType !== 'bye')
+      .sort((a, b) => (a.matchNumber ?? 0) - (b.matchNumber ?? 0));
   }
 
   createMatch(raw: unknown): AdminMatchDto {
@@ -381,11 +419,14 @@ export class AdminService {
     this.opts.onChanged([courtId]);
   }
 
-  /** Only matches that have never been loaded can be deleted. */
+  /** Only matches that have never been loaded can be deleted, and never bracket matches. */
   deleteMatch(matchId: number): void {
     const m = this.requireWaitingMatch(matchId);
-    if (m.lastSeq > 0) {
-      throw conflict('MATCH_STARTED', 'This match has already been played and cannot be deleted.');
+    if (m.bracketId !== null) {
+      throw conflict(
+        'IN_BRACKET',
+        'This match is part of a bracket. Regenerate the bracket to change it.',
+      );
     }
     this.db.transaction((tx) => {
       tx.delete(matches).where(eq(matches.id, matchId)).run();

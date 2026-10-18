@@ -11,17 +11,19 @@ import {
   type MatchState,
   type OperatorCommand,
   type RulesConfig,
+  type Side,
 } from '@kendo/shared';
 import { eq, isNotNull } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client.js';
 import { appendMatchEvents, hasCommand, loadMatchEvents } from '../db/event-store.js';
-import { courts, divisions, matches } from '../db/schema.js';
+import { courts, divisionEntries, divisions, matches } from '../db/schema.js';
 import { matchState } from './court-queries.js';
+import { advanceWinner, hasStarted } from './advance.js';
 import { normalizeQueue } from './queue.js';
 
 export interface MatchServiceOptions {
   /** Called after any change to a court, so it can be broadcast. */
-  onCourtChanged: (courtId: number) => void;
+  onCourtChanged: (courtId: number | null) => void;
   now?: () => number;
   log?: { error: (obj: unknown, msg?: string) => void };
 }
@@ -88,6 +90,9 @@ export class MatchService {
     if (match.status === 'completed' || match.status === 'in_progress') {
       return err('WRONG_MATCH', 'That match is not waiting to be played');
     }
+    if (match.redEntryId === null || match.whiteEntryId === null) {
+      return err('MATCH_NOT_READY', 'Both players must be known before this match can start');
+    }
     if (court.currentMatchId !== null) {
       const current = this.db
         .select({ status: matches.status })
@@ -145,24 +150,103 @@ export class MatchService {
     return parsed.success ? parsed.data : DEFAULT_RULES;
   }
 
+  /**
+   * Admin: set or correct a result. Completes the match if it was still open, and moves
+   * the new winner into the next bracket match unless that one has already been played.
+   */
+  adminSetResult(matchId: number, winner: Side, reason: string): Ack {
+    const m = this.db.select().from(matches).where(eq(matches.id, matchId)).get();
+    if (!m) return err('MATCH_NOT_FOUND', 'Match not found');
+    if (m.resultType === 'bye') return err('WRONG_MATCH', 'A bye has no result to change');
+    const entry = winner === 'red' ? m.redEntryId : m.whiteEntryId;
+    if (entry === null) return err('MATCH_NOT_READY', 'That side has no player yet');
+    if (m.nextMatchId !== null && m.nextSide !== null) {
+      const next = this.db.select().from(matches).where(eq(matches.id, m.nextMatchId)).get();
+      const placed = next ? (m.nextSide === 'red' ? next.redEntryId : next.whiteEntryId) : null;
+      if (next && hasStarted(next) && placed !== entry) {
+        return err(
+          'MATCH_STARTED',
+          `The next match (${next.matchNumber ?? next.id}) has already started. Correct that one first.`,
+        );
+      }
+    }
+    return this.apply(
+      matchId,
+      m.courtId,
+      {
+        type: 'adminSetResult',
+        outcome: { winner, resultType: 'admin', reason },
+        note: reason,
+      },
+      null,
+    );
+  }
+
+  /** Admin: change or swap the competitors of a match that has not been loaded. */
+  adminSetPlayers(
+    matchId: number,
+    redEntryId: number | null,
+    whiteEntryId: number | null,
+    note: string,
+  ): Ack {
+    const m = this.db.select().from(matches).where(eq(matches.id, matchId)).get();
+    if (!m) return err('MATCH_NOT_FOUND', 'Match not found');
+    // Earlier admin edits add events too, so check the status rather than lastSeq.
+    if (m.status !== 'scheduled' && m.status !== 'on_deck') {
+      return err('MATCH_STARTED', 'Players can only be changed before the match is loaded');
+    }
+    if (m.resultType === 'bye') return err('WRONG_MATCH', 'Byes cannot be edited');
+    for (const id of [redEntryId, whiteEntryId]) {
+      if (id === null) continue;
+      const e = this.db.select().from(divisionEntries).where(eq(divisionEntries.id, id)).get();
+      if (!e || (m.divisionId !== null && e.divisionId !== m.divisionId)) {
+        return err('VALIDATION', "Players must be entered in this match's division");
+      }
+    }
+    return this.apply(
+      matchId,
+      m.courtId,
+      {
+        type: 'adminSetPlayers',
+        before: { red: m.redEntryId, white: m.whiteEntryId },
+        after: { red: redEntryId, white: whiteEntryId },
+        note,
+      },
+      null,
+      (tx) =>
+        void tx
+          .update(matches)
+          .set({ redEntryId, whiteEntryId })
+          .where(eq(matches.id, matchId))
+          .run(),
+    );
+  }
+
   private apply(
     matchId: number,
-    courtId: number,
+    courtId: number | null,
     cmd: MatchCommand,
     clientCmdId: string | null,
+    extra?: (tx: Executor) => void,
   ): Ack {
     const now = this.now();
     const state = projectMatch(loadMatchEvents(this.db, matchId));
     const result = decide(state, cmd, now);
     if (!result.ok) return { ok: false, error: result.error };
 
+    const touched = new Set<number>();
+    if (courtId !== null) touched.add(courtId);
     const next = appendMatchEvents(this.db, matchId, result.events, {
       courtId,
       clientCmdId,
-      afterAppend: (tx, s, events) => syncMatchRow(tx, matchId, courtId, s, events, now),
+      afterAppend: (tx, s, events) => {
+        extra?.(tx);
+        for (const c of syncMatchRow(tx, matchId, courtId, s, events, now)) touched.add(c);
+      },
     });
-    this.scheduleExpiry(matchId, courtId, next);
-    this.opts.onCourtChanged(courtId);
+    if (courtId !== null) this.scheduleExpiry(matchId, courtId, next);
+    for (const c of touched) this.opts.onCourtChanged(c);
+    if (touched.size === 0) this.opts.onCourtChanged(null);
     return OK;
   }
 
@@ -193,16 +277,20 @@ export class MatchService {
   }
 }
 
-/** Keep the matches/courts rows in step with lifecycle events, inside the append transaction. */
+/**
+ * Keep the matches/courts rows in step with lifecycle events, inside the append
+ * transaction. Returns other courts whose screens need refreshing.
+ */
 function syncMatchRow(
   tx: Executor,
   matchId: number,
-  courtId: number,
+  courtId: number | null,
   state: MatchState,
   events: readonly { type: string }[],
   now: number,
-): void {
-  if (events.some((e) => e.type === 'match_loaded')) {
+): number[] {
+  const touched: number[] = [];
+  if (courtId !== null && events.some((e) => e.type === 'match_loaded')) {
     tx.update(matches)
       .set({ status: 'in_progress', queuePosition: null })
       .where(eq(matches.id, matchId))
@@ -212,14 +300,27 @@ function syncMatchRow(
   }
   const outcome = state.override ?? state.finalOutcome;
   if (state.completed && outcome) {
+    const before = tx
+      .select({ status: matches.status })
+      .from(matches)
+      .where(eq(matches.id, matchId))
+      .get();
     tx.update(matches)
       .set({
         status: 'completed',
         winnerSide: outcome.winner,
         resultType: outcome.resultType,
         completedAt: now,
+        queuePosition: null,
       })
       .where(eq(matches.id, matchId))
       .run();
+    // A match decided by the admin while still waiting leaves its court's queue.
+    if (courtId !== null && before?.status !== 'in_progress' && before?.status !== 'completed') {
+      normalizeQueue(tx, courtId);
+    }
+    const nextCourt = advanceWinner(tx, matchId);
+    if (nextCourt !== null) touched.push(nextCourt);
   }
+  return touched;
 }

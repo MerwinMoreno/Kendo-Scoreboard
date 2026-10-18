@@ -58,6 +58,7 @@ export type ErrorCode =
   | 'WRONG_MATCH'
   | 'COURT_BUSY'
   | 'BAD_PIN'
+  | 'MATCH_NOT_READY'
   | 'INTERNAL'
   | DecideErrorCode;
 

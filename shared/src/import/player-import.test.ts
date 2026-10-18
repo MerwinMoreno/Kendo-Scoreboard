@@ -13,7 +13,7 @@ describe('parseCsv', () => {
   });
 
   it('strips a BOM and detects semicolons and tabs', () => {
-    expect(parseCsv('﻿a;b\n1;2')).toEqual([
+    expect(parseCsv('\uFEFFa;b\n1;2')).toEqual([
       ['a', 'b'],
       ['1', '2'],
     ]);

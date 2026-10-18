@@ -5,7 +5,7 @@
  * spreadsheet all work.
  */
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, '');
+  const src = text.replace(/^\uFEFF/, '');
   const delimiter = detectDelimiter(src);
   const rows: string[][] = [];
   let row: string[] = [];
