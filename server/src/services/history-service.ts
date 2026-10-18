@@ -19,8 +19,8 @@ export class HistoryService {
   constructor(private readonly db: Db) {}
 
   /** Every real match (no byes) with its score, in match-number order. */
-  tournamentHistory(): MatchHistoryDto[] {
-    const tournamentId = this.tournamentId();
+  tournamentHistory(forTournament?: number): MatchHistoryDto[] {
+    const tournamentId = forTournament ?? this.tournamentId();
     return selectMatches(
       this.db,
       and(

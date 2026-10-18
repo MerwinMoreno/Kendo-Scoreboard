@@ -4,6 +4,7 @@ import {
   idParamSchema,
   setPlayersSchema,
   setResultSchema,
+  tournamentQuerySchema,
   type Ack,
 } from '@kendo/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -65,7 +66,14 @@ export function registerAdminRoutes(
 
   app.post('/api/admin/check-pin', async () => ok(true));
 
-  app.get('/api/tournament', async () => ok(admin.tournament()));
+  const tournamentOf = (req: FastifyRequest) => parse(tournamentQuerySchema, req.query).tournament;
+  app.get('/api/tournaments', async () => ok(admin.listTournaments()));
+  app.get('/api/tournament', async (req) => {
+    const id = tournamentOf(req);
+    const t = admin.tournament(id);
+    if (id !== undefined && !t) throw new HttpError(404, 'NOT_FOUND', 'Tournament not found');
+    return ok(t);
+  });
   app.post('/api/tournament', async (req) => ok(admin.createTournament(req.body)));
   app.patch('/api/tournament', async (req) => ok(admin.updateTournament(req.body)));
   app.get('/api/courts/board', async () => ok(admin.courtBoard()));
@@ -74,7 +82,7 @@ export function registerAdminRoutes(
     return ok(null);
   });
 
-  app.get('/api/players', async () => ok(admin.listPlayers()));
+  app.get('/api/players', async (req) => ok(admin.listPlayers(tournamentOf(req))));
   app.post('/api/players', async (req) => ok(admin.createPlayer(req.body)));
   app.put('/api/players/:id', async (req) => ok(admin.updatePlayer(idOf(req), req.body)));
   app.delete('/api/players/:id', async (req) => {
@@ -82,7 +90,7 @@ export function registerAdminRoutes(
     return ok(null);
   });
 
-  app.get('/api/divisions', async () => ok(admin.listDivisions()));
+  app.get('/api/divisions', async (req) => ok(admin.listDivisions(tournamentOf(req))));
   app.post('/api/divisions', async (req) => ok(admin.createDivision(req.body)));
   app.put('/api/divisions/:id', async (req) => ok(admin.updateDivision(idOf(req), req.body)));
   app.delete('/api/divisions/:id', async (req) => {
@@ -128,7 +136,13 @@ export function registerAdminRoutes(
     return ok(null);
   });
 
-  app.get('/api/history', async () => ok(history.tournamentHistory()));
+  app.get('/api/history', async (req) => {
+    const id = tournamentOf(req);
+    if (id !== undefined && !admin.tournament(id)) {
+      throw new HttpError(404, 'NOT_FOUND', 'Tournament not found');
+    }
+    return ok(history.tournamentHistory(id));
+  });
   app.get('/api/players/:id/history', async (req) => ok(history.playerHistory(idOf(req))));
   app.get('/api/matches/:id/log', async (req) => ok(history.matchLog(idOf(req))));
 

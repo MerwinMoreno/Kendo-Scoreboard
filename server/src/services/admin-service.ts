@@ -9,6 +9,7 @@ import {
   type DivisionDto,
   type PlayerDto,
   type TournamentDto,
+  type TournamentSummaryDto,
   assignCourtSchema,
   createMatchSchema,
   createPlayerSchema,
@@ -17,7 +18,7 @@ import {
   queueOrderSchema,
   updateTournamentSchema,
 } from '@kendo/shared';
-import { and, asc, count, eq, inArray, isNull, max, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, max, ne, or, type SQL } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client.js';
 import {
   brackets,
@@ -58,8 +59,10 @@ export class AdminService {
 
   // ---- tournament & courts ------------------------------------------------
 
-  tournament(): TournamentDto | null {
-    const id = currentTournamentId(this.db);
+  /** The current tournament, or a specific (e.g. past) one by id. */
+  tournament(tournamentId?: number): TournamentDto | null {
+    const currentId = currentTournamentId(this.db);
+    const id = tournamentId ?? currentId;
     if (id === null) return null;
     const t = this.db.select().from(tournaments).where(eq(tournaments.id, id)).get();
     if (!t) return null;
@@ -69,7 +72,75 @@ export class AdminService {
       .where(eq(courts.tournamentId, id))
       .orderBy(asc(courts.number))
       .all();
-    return { id: t.id, name: t.name, courts: courtRows, pinRequired: this.opts.pinRequired };
+    return {
+      id: t.id,
+      name: t.name,
+      createdAt: t.createdAt,
+      current: t.id === currentId,
+      courts: courtRows,
+      pinRequired: this.opts.pinRequired,
+    };
+  }
+
+  /** Every tournament, newest first, with headline counts for the archive. */
+  listTournaments(): TournamentSummaryDto[] {
+    const currentId = currentTournamentId(this.db);
+    const countBy = (rows: { k: number | null; n: number }[]) =>
+      new Map(rows.map((r) => [r.k, r.n] as const));
+    const realMatch = or(isNull(matches.resultType), ne(matches.resultType, 'bye'));
+    const courtsBy = countBy(
+      this.db
+        .select({ k: courts.tournamentId, n: count() })
+        .from(courts)
+        .groupBy(courts.tournamentId)
+        .all(),
+    );
+    const playersBy = countBy(
+      this.db
+        .select({ k: players.tournamentId, n: count() })
+        .from(players)
+        .groupBy(players.tournamentId)
+        .all(),
+    );
+    const divisionsBy = countBy(
+      this.db
+        .select({ k: divisions.tournamentId, n: count() })
+        .from(divisions)
+        .groupBy(divisions.tournamentId)
+        .all(),
+    );
+    const matchesBy = countBy(
+      this.db
+        .select({ k: matches.tournamentId, n: count() })
+        .from(matches)
+        .where(realMatch)
+        .groupBy(matches.tournamentId)
+        .all(),
+    );
+    const doneBy = countBy(
+      this.db
+        .select({ k: matches.tournamentId, n: count() })
+        .from(matches)
+        .where(and(realMatch, eq(matches.status, 'completed')))
+        .groupBy(matches.tournamentId)
+        .all(),
+    );
+    return this.db
+      .select()
+      .from(tournaments)
+      .orderBy(desc(tournaments.id))
+      .all()
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        createdAt: t.createdAt,
+        current: t.id === currentId,
+        courtCount: courtsBy.get(t.id) ?? 0,
+        playerCount: playersBy.get(t.id) ?? 0,
+        divisionCount: divisionsBy.get(t.id) ?? 0,
+        matchCount: matchesBy.get(t.id) ?? 0,
+        completedCount: doneBy.get(t.id) ?? 0,
+      }));
   }
 
   /** Start a new tournament. The previous one stays in the database for history. */
@@ -152,8 +223,8 @@ export class AdminService {
 
   // ---- players --------------------------------------------------------------
 
-  listPlayers(): PlayerDto[] {
-    const t = this.requireTournament();
+  listPlayers(tournamentId?: number): PlayerDto[] {
+    const t = this.requireTournament(tournamentId);
     const rows = this.db
       .select()
       .from(players)
@@ -221,8 +292,8 @@ export class AdminService {
 
   // ---- divisions ------------------------------------------------------------
 
-  listDivisions(): DivisionDto[] {
-    const t = this.requireTournament();
+  listDivisions(tournamentId?: number): DivisionDto[] {
+    const t = this.requireTournament(tournamentId);
     const rows = this.db
       .select()
       .from(divisions)
@@ -437,8 +508,9 @@ export class AdminService {
 
   // ---- helpers ------------------------------------------------------------------
 
-  private requireTournament(): TournamentDto {
-    const t = this.tournament();
+  private requireTournament(tournamentId?: number): TournamentDto {
+    const t = this.tournament(tournamentId);
+    if (!t && tournamentId !== undefined) throw notFound('Tournament');
     if (!t) throw new HttpError(409, 'NO_TOURNAMENT', 'Create a tournament first');
     return t;
   }

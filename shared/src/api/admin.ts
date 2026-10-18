@@ -66,6 +66,24 @@ export const assignCourtSchema = z.object({ courtId: id.nullable() });
 export type AssignCourt = z.input<typeof assignCourtSchema>;
 
 export const idParamSchema = z.object({ id: z.coerce.number().int().positive() });
+
+/** ?tournament=ID to read a past tournament; omitted means the current one. */
+export const tournamentQuerySchema = z.object({
+  tournament: z.coerce.number().int().positive().optional(),
+});
+
+export interface TournamentSummaryDto {
+  id: number;
+  name: string;
+  createdAt: number;
+  current: boolean;
+  courtCount: number;
+  playerCount: number;
+  divisionCount: number;
+  /** Real matches (no byes). */
+  matchCount: number;
+  completedCount: number;
+}
 export const entryParamSchema = z.object({
   id: z.coerce.number().int().positive(),
   entryId: z.coerce.number().int().positive(),
@@ -139,6 +157,9 @@ export interface BracketDto {
 export interface TournamentDto {
   id: number;
   name: string;
+  createdAt: number;
+  /** The tournament the courts are running now (the newest one). */
+  current: boolean;
   courts: CourtInfo[];
   /** Whether an admin PIN is required for changes. */
   pinRequired: boolean;
