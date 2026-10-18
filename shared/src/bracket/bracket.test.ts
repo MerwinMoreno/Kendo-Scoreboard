@@ -145,3 +145,56 @@ describe('generateBracket', () => {
     expect(a).not.toEqual(c);
   });
 });
+
+describe('generateBracket in draw-order mode', () => {
+  const positioned = (positions: number[]): BracketEntry[] =>
+    positions.map((p, i) => ({ entryId: 100 + i, seed: p }));
+
+  it('places every player exactly where the admin put them, top to bottom', () => {
+    const plan = generateBracket(positioned([1, 2, 3, 4, 5, 6, 7, 8]), 'positions');
+    const r1 = plan.matches.filter((m) => m.round === 1);
+    expect(r1.map((m) => [m.red, m.white])).toEqual([
+      [100, 101],
+      [102, 103],
+      [104, 105],
+      [106, 107],
+    ]);
+  });
+
+  it('turns unused positions into byes', () => {
+    // 7 players, position 2 left empty: the player at 1 goes straight to the semi-final.
+    const plan = generateBracket(positioned([1, 3, 4, 5, 6, 7, 8]), 'positions');
+    const r1 = plan.matches.filter((m) => m.round === 1);
+    expect(r1[0]).toMatchObject({ red: 100, white: null, isBye: true, winner: 100 });
+    expect(r1.filter((m) => m.isBye)).toHaveLength(1);
+    expect(plan.matches.find((m) => m.round === 2 && m.slot === 0)?.red).toBe(100);
+  });
+
+  it('explains what is wrong with an invalid draw', () => {
+    expect(() =>
+      generateBracket(
+        [
+          { entryId: 1, seed: 1 },
+          { entryId: 2, seed: null },
+        ],
+        'positions',
+      ),
+    ).toThrow(/needs a draw position/);
+    expect(() => generateBracket(positioned([1, 1, 2]), 'positions')).toThrow(
+      /Position 1 is used twice/,
+    );
+    expect(() => generateBracket(positioned([1, 2, 9]), 'positions')).toThrow(/between 1 and 4/);
+    expect(() => generateBracket(positioned([1, 2, 3]), 'positions')).not.toThrow();
+    expect(() => generateBracket(positioned([1, 3, 5, 7, 8]), 'positions')).not.toThrow();
+    // 5 players in 8 places: positions 1 and 2 both empty would make two byes meet.
+    expect(() => generateBracket(positioned([3, 4, 5, 6, 7]), 'positions')).toThrow(
+      /Positions 1 and 2 are both empty/,
+    );
+  });
+
+  it('ignores the random source', () => {
+    const a = generateBracket(positioned([2, 1, 4, 3]), 'positions', rng(1));
+    const b = generateBracket(positioned([2, 1, 4, 3]), 'positions', rng(99));
+    expect(a).toEqual(b);
+  });
+});

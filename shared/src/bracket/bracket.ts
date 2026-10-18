@@ -1,10 +1,15 @@
 import type { Side } from '../domain/types.js';
 
-export type SeedingMode = 'random' | 'manual';
+export const SEEDING_MODES = ['manual', 'random', 'positions'] as const;
+export type SeedingMode = (typeof SEEDING_MODES)[number];
 
 export interface BracketEntry {
   entryId: number;
-  /** 1 = top seed. Only used in manual mode; unseeded entries fill the remaining places. */
+  /**
+   * manual mode: seed (1 = strongest); unseeded entries fill the remaining places.
+   * positions mode: exact place in the draw, top to bottom.
+   * random mode: ignored.
+   */
   seed: number | null;
 }
 
@@ -75,10 +80,54 @@ function shuffle<T>(items: readonly T[], random: () => number): T[] {
   return a;
 }
 
+/** Entry ids in seed order (index 0 is seed 1) for the seeded and random modes. */
+function seedOrder(
+  entries: readonly BracketEntry[],
+  mode: 'random' | 'manual',
+  random: () => number,
+): number[] {
+  if (mode === 'random') return shuffle(entries, random).map((e) => e.entryId);
+  const seeded = entries
+    .filter((e) => e.seed !== null)
+    .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0) || a.entryId - b.entryId);
+  const unseeded = shuffle(
+    entries.filter((e) => e.seed === null),
+    random,
+  );
+  return [...seeded, ...unseeded].map((e) => e.entryId);
+}
+
 /**
- * Plan a single-elimination bracket. Byes go to the top seeds (in random mode, to a
- * random set of entries, spread evenly through the draw), and no two byes ever meet.
- * Bye winners are already placed into their round-2 matches.
+ * Draw order: each entry's number is its exact place on the chart, top to bottom, so
+ * 1 meets 2, 3 meets 4, and so on. Unused numbers are byes. Throws a message the admin
+ * can act on if the numbers do not make a valid draw.
+ */
+function drawOrderPositions(entries: readonly BracketEntry[], size: number): (number | null)[] {
+  const atPosition: (number | null)[] = Array.from({ length: size }, () => null);
+  for (const e of entries) {
+    if (e.seed === null) throw new Error('Every player needs a draw position');
+    if (e.seed < 1 || e.seed > size) {
+      throw new Error(`Draw positions must be between 1 and ${size}`);
+    }
+    if (atPosition[e.seed - 1] !== null) throw new Error(`Position ${e.seed} is used twice`);
+    atPosition[e.seed - 1] = e.entryId;
+  }
+  for (let i = 0; i < size; i += 2) {
+    if (atPosition[i] === null && atPosition[i + 1] === null) {
+      throw new Error(
+        `Positions ${i + 1} and ${i + 2} are both empty: two byes cannot meet. Move one player into that pair.`,
+      );
+    }
+  }
+  return atPosition;
+}
+
+/**
+ * Plan a single-elimination bracket.
+ * - manual: byes go to the top seeds; unseeded entries are drawn at random.
+ * - random: a random draw, with byes spread evenly.
+ * - positions: the admin's exact draw order (see drawOrderPositions).
+ * No two byes ever meet, and bye winners are already placed in their round-2 matches.
  */
 export function generateBracket(
   entries: readonly BracketEntry[],
@@ -95,24 +144,15 @@ export function generateBracket(
     throw new Error('Duplicate entry in bracket');
   }
 
-  // Seed order: index 0 is seed 1.
-  let order: number[];
-  if (mode === 'random') {
-    order = shuffle(entries, random).map((e) => e.entryId);
-  } else {
-    const seeded = entries
-      .filter((e) => e.seed !== null)
-      .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0) || a.entryId - b.entryId);
-    const unseeded = shuffle(
-      entries.filter((e) => e.seed === null),
-      random,
-    );
-    order = [...seeded, ...unseeded].map((e) => e.entryId);
-  }
-
   const size = bracketSize(entries.length);
   const rounds = Math.log2(size);
-  const atPosition = seedPositions(size).map((seed) => order[seed - 1] ?? null);
+  let atPosition: (number | null)[];
+  if (mode === 'positions') {
+    atPosition = drawOrderPositions(entries, size);
+  } else {
+    const order = seedOrder(entries, mode, random);
+    atPosition = seedPositions(size).map((seed) => order[seed - 1] ?? null);
+  }
 
   const matches: PlannedMatch[] = [];
   const byRoundSlot = new Map<string, PlannedMatch>();

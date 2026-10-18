@@ -1,4 +1,4 @@
-import { MATCH_FORMATS, MATCH_STATUSES, RESULT_TYPES, SIDES } from '@kendo/shared';
+import { MATCH_FORMATS, MATCH_STATUSES, RESULT_TYPES, SEEDING_MODES, SIDES } from '@kendo/shared';
 import {
   index,
   integer,
@@ -104,7 +104,7 @@ export const brackets = sqliteTable('brackets', {
     .references(() => divisions.id, { onDelete: 'cascade' }),
   /** Power of two. */
   size: integer('size').notNull(),
-  seedingMode: text('seeding_mode', { enum: ['random', 'manual'] }).notNull(),
+  seedingMode: text('seeding_mode', { enum: SEEDING_MODES }).notNull(),
   generatedAt: integer('generated_at').notNull(),
 });
 

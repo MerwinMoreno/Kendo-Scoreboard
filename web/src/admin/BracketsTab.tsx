@@ -1,10 +1,11 @@
-import type {
-  AdminMatchDto,
-  BracketDto,
-  DivisionDto,
-  EntryDto,
-  PlayerDto,
-  SeedingMode,
+import {
+  bracketSize,
+  type AdminMatchDto,
+  type BracketDto,
+  type DivisionDto,
+  type EntryDto,
+  type PlayerDto,
+  type SeedingMode,
 } from '@kendo/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
@@ -69,6 +70,8 @@ function DivisionBracket({
   const [entries, setEntries] = useState<EntryDto[]>([]);
   const [bracket, setBracket] = useState<BracketDto | null>(null);
   const [editing, setEditing] = useState<AdminMatchDto | null>(null);
+  // Until the admin picks one, show the mode the current bracket was drawn with.
+  const [chosenMode, setChosenMode] = useState<SeedingMode | null>(null);
   const load = useAction();
   const runLoad = load.run;
 
@@ -84,6 +87,8 @@ function DivisionBracket({
     });
   }, [division.id, version, runLoad]);
 
+  const mode: SeedingMode = chosenMode ?? bracket?.seedingMode ?? 'manual';
+
   // Keep an open editor pointed at fresh data.
   const editingFresh = editing
     ? (bracket?.rounds.flatMap((r) => r.matches).find((m) => m.id === editing.id) ?? editing)
@@ -96,11 +101,18 @@ function DivisionBracket({
         entries={entries}
         players={players}
         locked={bracket !== null}
+        mode={mode}
       />
       <Card
         title={bracket ? `Bracket · ${bracket.size} places` : 'Bracket'}
         actions={
-          <BracketActions division={division} bracket={bracket} entryCount={entries.length} />
+          <BracketActions
+            division={division}
+            bracket={bracket}
+            entryCount={entries.length}
+            mode={mode}
+            onModeChange={setChosenMode}
+          />
         }
       >
         <ErrorText error={load.error} />
@@ -116,7 +128,7 @@ function DivisionBracket({
           <BracketView bracket={bracket} onSelect={setEditing} />
         ) : (
           <Empty>
-            No bracket yet. Add at least two entrants, then generate it. Byes go to the top seeds.
+            No bracket yet. Add at least two entrants, choose how to draw it, then generate it.
           </Empty>
         )}
       </Card>
@@ -129,12 +141,15 @@ function BracketActions({
   division,
   bracket,
   entryCount,
+  mode,
+  onModeChange,
 }: {
   division: DivisionDto;
   bracket: BracketDto | null;
   entryCount: number;
+  mode: SeedingMode;
+  onModeChange: (mode: SeedingMode) => void;
 }) {
-  const [mode, setMode] = useState<SeedingMode>('manual');
   const act = useAction();
   if (bracket?.started) {
     return <span className="text-sm text-neutral-400">Play has started; the draw is locked.</span>;
@@ -145,9 +160,10 @@ function BracketActions({
         className={`${inputBaseClass} min-h-9 text-sm`}
         aria-label="Seeding"
         value={mode}
-        onChange={(e) => setMode(e.target.value as SeedingMode)}
+        onChange={(e) => onModeChange(e.target.value as SeedingMode)}
       >
         <option value="manual">Use seeds (others random)</option>
+        <option value="positions">Draw order (I place everyone)</option>
         <option value="random">Random draw</option>
       </select>
       <Button
@@ -188,11 +204,13 @@ function EntrantsCard({
   entries,
   players,
   locked,
+  mode,
 }: {
   division: DivisionDto;
   entries: EntryDto[];
   players: PlayerDto[];
   locked: boolean;
+  mode: SeedingMode;
 }) {
   const [filter, setFilter] = useState('');
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -209,6 +227,15 @@ function EntrantsCard({
       .filter((p) => !q || `${p.name} ${p.dojo}`.toLowerCase().includes(q));
   }, [players, entered, filter]);
 
+  const positions = mode === 'positions';
+  const places = bracketSize(Math.max(entries.length, 2));
+  const byes = places - entries.length;
+  // In draw order, list players in their saved chart order so the list reads like the chart.
+  const shown = positions
+    ? [...entries].sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity))
+    : entries;
+  const noun = positions ? 'position' : 'seed';
+
   const seedValue = (e: EntryDto) => seedDraft[e.id] ?? (e.seed === null ? '' : String(e.seed));
   const seedsDirty = entries.some((e) => seedValue(e) !== (e.seed === null ? '' : String(e.seed)));
 
@@ -219,13 +246,20 @@ function EntrantsCard({
           <Empty>No one is entered in {division.name} yet.</Empty>
         ) : (
           <>
-            <ul className="divide-y divide-neutral-800">
-              {entries.map((e) => (
+            <p className="text-xs font-semibold tracking-widest text-neutral-400 uppercase">
+              {positions
+                ? 'Position · Player'
+                : mode === 'random'
+                  ? 'Seed (unused for a random draw) · Player'
+                  : 'Seed · Player'}
+            </p>
+            <ul className="-mt-3 divide-y divide-neutral-800">
+              {shown.map((e) => (
                 <li key={e.id} className="flex items-center gap-2 py-1.5">
                   <input
                     className={`${inputBaseClass} min-h-9 w-16 shrink-0 text-center`}
                     inputMode="numeric"
-                    aria-label={`Seed for ${e.name}`}
+                    aria-label={`${positions ? 'Position' : 'Seed'} for ${e.name}`}
                     placeholder="–"
                     value={seedValue(e)}
                     onChange={(ev) => setSeedDraft({ ...seedDraft, [e.id]: ev.target.value })}
@@ -271,11 +305,13 @@ function EntrantsCard({
                   if (ok) setSeedDraft({});
                 }}
               >
-                Save seeds
+                Save {noun}s
               </Button>
               <span className="text-xs text-neutral-500">
-                Seed 1 is the strongest. Unseeded players are drawn at random.
-                {locked && ' Regenerate the bracket to apply new seeds.'}
+                {positions
+                  ? `Type each player's place on the chart, top to bottom (1–${places}): 1 fights 2, 3 fights 4, and so on. ${byes > 0 ? `Leave ${byes} number${byes > 1 ? 's' : ''} unused for bye${byes > 1 ? 's' : ''}, never both numbers of a pair.` : 'Every place is used, so there are no byes.'}`
+                  : 'Seed 1 is the strongest. Unseeded players are drawn at random.'}
+                {locked && ` Regenerate the bracket to apply new ${noun}s.`}
               </span>
             </div>
           </>

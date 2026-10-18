@@ -1,5 +1,6 @@
 import {
   addEntriesSchema,
+  bracketSize,
   generateBracket,
   generateBracketSchema,
   roundLabel,
@@ -116,8 +117,10 @@ export class BracketService {
     if (input.seeds.some((s) => !ids.has(s.entryId))) {
       throw new HttpError(400, 'VALIDATION', 'Some entries are not in this division');
     }
-    if (seeds.some((s) => s > ids.size)) {
-      throw new HttpError(400, 'VALIDATION', `Seeds must be between 1 and ${ids.size}`);
+    // Draw positions can go up to the bracket size (e.g. 8 with 7 players, for a bye).
+    const max = bracketSize(Math.max(ids.size, 2));
+    if (seeds.some((s) => s > max)) {
+      throw new HttpError(400, 'VALIDATION', `Numbers must be between 1 and ${max}`);
     }
     this.db.transaction((tx) => {
       for (const s of input.seeds) {

@@ -174,7 +174,7 @@ describe('entrants and seeds', () => {
     ).toBe('VALIDATION');
     expect(
       await errorCode('PUT', `/api/divisions/${open.id}/seeds`, {
-        seeds: [{ entryId: a!.id, seed: 7 }],
+        seeds: [{ entryId: a!.id, seed: 9 }],
       }),
     ).toBe('VALIDATION');
 
@@ -428,5 +428,50 @@ describe('admin match edits', () => {
         whiteEntryId: qf.red!.entryId,
       }),
     ).toBe('MATCH_STARTED');
+  });
+});
+
+describe('draw order mode', () => {
+  it('builds exactly the chart the admin typed, with gaps as byes', async () => {
+    const { open } = await tournamentWithImport();
+    const entries = await ok<EntryDto[]>('GET', `/api/divisions/${open.id}/entries`);
+    const byName = (n: string) => entries.find((e) => e.name === n)!.id;
+    // 5 players in 8 places. Eli alone at the top (position 2 empty = bye).
+    await ok('PUT', `/api/divisions/${open.id}/seeds`, {
+      seeds: [
+        { entryId: byName('Eli Go'), seed: 1 },
+        { entryId: byName('Ana Reyes'), seed: 3 },
+        { entryId: byName('Dina Sy'), seed: 4 },
+        { entryId: byName('Ben Cruz'), seed: 5 },
+        { entryId: byName('Carl Lim'), seed: 7 },
+      ],
+    });
+    const b = await ok<BracketDto>('POST', `/api/divisions/${open.id}/bracket`, {
+      mode: 'positions',
+    });
+    expect(b.seedingMode).toBe('positions');
+    expect(b.rounds[0]!.matches.map((m) => [m.red?.name ?? null, m.white?.name ?? null])).toEqual([
+      ['Eli Go', null],
+      ['Ana Reyes', 'Dina Sy'],
+      ['Ben Cruz', null],
+      ['Carl Lim', null],
+    ]);
+    expect(findMatch(b, 2, 1)).toMatchObject({
+      red: { name: 'Ben Cruz' },
+      white: { name: 'Carl Lim' },
+    });
+  });
+
+  it('rejects a draw that would make two byes meet, with the reason', async () => {
+    const { open } = await tournamentWithImport();
+    const entries = await ok<EntryDto[]>('GET', `/api/divisions/${open.id}/entries`);
+    await ok('PUT', `/api/divisions/${open.id}/seeds`, {
+      seeds: entries.map((e, i) => ({ entryId: e.id, seed: i + 3 })), // positions 3..7
+    });
+    const r = await call('POST', `/api/divisions/${open.id}/bracket`, { mode: 'positions' });
+    expect(r.status).toBe(400);
+    expect(r.body).toMatchObject({
+      error: { message: expect.stringMatching(/Positions 1 and 2 are both empty/) },
+    });
   });
 });

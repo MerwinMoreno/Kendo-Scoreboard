@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SEEDING_MODES, type SeedingMode } from '../bracket/bracket.js';
 import { rulesConfigSchema, type RulesConfig } from '../domain/rules.js';
 import type { ResultType, Side } from '../domain/types.js';
 import type { MatchProgress } from '../reducer/selectors.js';
@@ -91,7 +92,7 @@ export const seedsSchema = z.object({
 });
 export type Seeds = z.input<typeof seedsSchema>;
 
-export const generateBracketSchema = z.object({ mode: z.enum(['random', 'manual']) });
+export const generateBracketSchema = z.object({ mode: z.enum(SEEDING_MODES) });
 export type GenerateBracket = z.input<typeof generateBracketSchema>;
 
 /** Change who fights in a match that has not started. */
@@ -126,7 +127,7 @@ export interface EntryDto {
 
 export interface BracketDto {
   size: number;
-  seedingMode: 'random' | 'manual';
+  seedingMode: SeedingMode;
   generatedAt: number;
   rounds: { round: number; label: string; matches: AdminMatchDto[] }[];
   /** Entrants added or removed since the bracket was generated. */
