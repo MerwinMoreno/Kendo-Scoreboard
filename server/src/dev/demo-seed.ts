@@ -3,16 +3,18 @@ import type { Db } from '../db/client.js';
 import { courts, divisionEntries, divisions, matches, players, tournaments } from '../db/schema.js';
 import { currentTournamentId } from '../services/court-queries.js';
 
+export const DEMO_DOJO = 'Metro Ken';
+
 const DEMO_PLAYERS: [string, string][] = [
-  ['Kenji Tanaka', 'Seishin Dojo'],
-  ['Maria Santos', 'Manila Kendo Club'],
-  ['Hiroshi Sato', 'Mumeishi'],
-  ['Ana Reyes', 'Cebu Kendo'],
-  ['Takeshi Yamada', 'Seishin Dojo'],
-  ['Liza Cruz', 'Davao Kenyukai'],
-  ['Daniel Lim', 'Manila Kendo Club'],
-  ['Yuki Watanabe', 'Mumeishi'],
-];
+  'Kenji Tanaka',
+  'Maria Santos',
+  'Hiroshi Sato',
+  'Ana Reyes',
+  'Takeshi Yamada',
+  'Liza Cruz',
+  'Daniel Lim',
+  'Yuki Watanabe',
+].map((name) => [name, DEMO_DOJO]);
 
 const normalize = (name: string, dojo: string) =>
   `${name}|${dojo}`.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
