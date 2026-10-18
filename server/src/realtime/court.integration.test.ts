@@ -8,6 +8,7 @@ import {
   type ClientToServerEvents,
   type CourtSnapshot,
   type OperatorCommand,
+  type OperatorCommandInput,
   type ServerToClientEvents,
 } from '@kendo/shared';
 import { eq } from 'drizzle-orm';
@@ -77,11 +78,7 @@ function nextState(c: Client, pred: (s: CourtSnapshot) => boolean = () => true, 
   });
 }
 
-type Cmd = OperatorCommand extends infer C
-  ? C extends OperatorCommand
-    ? Omit<C, 'clientCmdId' | 'matchId'>
-    : never
-  : never;
+type Cmd = OperatorCommandInput;
 
 async function send(c: Client, matchId: number, cmd: Cmd, clientCmdId = cmdId()) {
   return c.emitWithAck('match:command', { ...cmd, matchId, clientCmdId } as OperatorCommand);

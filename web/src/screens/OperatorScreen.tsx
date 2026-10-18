@@ -1,0 +1,622 @@
+import {
+  TECHNIQUES,
+  formatClock,
+  matchView,
+  sideName,
+  type Ack,
+  type DeclarableResultType,
+  type MatchSummary,
+  type MatchView,
+  type OperatorCommandInput,
+  type Side,
+  type SideView,
+} from '@kendo/shared';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ConnectionBadge } from '../components/ConnectionBadge.js';
+import type { CourtConnection } from '../realtime/court-connection.js';
+import { useCourt, useServerNow } from '../realtime/hooks.js';
+
+const TECHNIQUE_LABELS = { men: 'Men', kote: 'Kote', do: 'Do', tsuki: 'Tsuki' } as const;
+type Dialog = null | 'complete' | 'declare' | 'setTime';
+
+export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
+  const { view, connection } = useCourt(courtNumber, 'operator');
+  const now = useServerNow(view.clockOffsetMs, 200);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
+
+  useEffect(() => {
+    if (!error) return;
+    const id = setTimeout(() => setError(null), 5_000);
+    return () => clearTimeout(id);
+  }, [error]);
+
+  /** Send one request at a time so a double tap cannot score twice. */
+  const run = useCallback(
+    async (fn: (c: CourtConnection) => Promise<Ack>): Promise<boolean> => {
+      if (pending) return false;
+      setPending(true);
+      try {
+        const res = await fn(connection);
+        if (!res.ok) setError(res.error.message);
+        return res.ok;
+      } finally {
+        setPending(false);
+      }
+    },
+    [connection, pending],
+  );
+  const send = (cmd: OperatorCommandInput) => run((c) => c.command(cmd));
+
+  const snapshot = view.snapshot;
+  const match = snapshot ? matchView(snapshot, now) : null;
+  const online = view.status === 'connected';
+  const disabled = pending || !online;
+
+  return (
+    <div className="flex min-h-full flex-col bg-neutral-950 text-neutral-50">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 px-4 py-3">
+        <div className="flex items-baseline gap-4">
+          <h1 className="text-2xl font-bold">Court {courtNumber}</h1>
+          {match && (
+            <span className="text-lg text-neutral-400">
+              {match.match.matchNumber !== null && `Match ${match.match.matchNumber}`}
+              {match.match.divisionName && ` · ${match.match.divisionName}`}
+            </span>
+          )}
+        </div>
+        <ConnectionBadge status={view.status} />
+      </header>
+
+      {error && (
+        <div
+          role="alert"
+          className="bg-red-700 px-4 py-3 text-lg font-semibold"
+          onClick={() => setError(null)}
+        >
+          {error}
+        </div>
+      )}
+
+      {view.fatalError ? (
+        <p className="p-8 text-xl text-amber-300">{view.fatalError}</p>
+      ) : !snapshot ? (
+        <p className="p-8 text-xl text-neutral-400">Connecting to the server…</p>
+      ) : match && !match.completed ? (
+        <Scoring view={match} disabled={disabled} send={send} openDialog={setDialog} />
+      ) : (
+        <QueuePanel
+          finished={match}
+          queue={snapshot.queue}
+          disabled={disabled}
+          onLoad={(id) => void run((c) => c.loadMatch(id))}
+        />
+      )}
+
+      {match && dialog === 'complete' && (
+        <ConfirmDialog
+          title="Finish this match?"
+          body={match.outcomeText ?? ''}
+          confirmLabel="Confirm result"
+          disabled={disabled}
+          onCancel={() => setDialog(null)}
+          onConfirm={async () => {
+            if (await send({ type: 'completeMatch' })) setDialog(null);
+          }}
+        />
+      )}
+      {match && dialog === 'declare' && (
+        <DeclareDialog
+          view={match}
+          disabled={disabled}
+          onCancel={() => setDialog(null)}
+          onConfirm={async (side, resultType, reason) => {
+            if (await send({ type: 'declareWinner', side, resultType, reason })) setDialog(null);
+          }}
+        />
+      )}
+      {match && dialog === 'setTime' && (
+        <SetTimeDialog
+          view={match}
+          disabled={disabled}
+          onCancel={() => setDialog(null)}
+          onConfirm={async (ms) => {
+            if (await send({ type: 'setTime', ms })) setDialog(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+interface ScoringProps {
+  view: MatchView;
+  disabled: boolean;
+  send: (cmd: OperatorCommandInput) => Promise<boolean>;
+  openDialog: (d: Dialog) => void;
+}
+
+function Scoring({ view, disabled, send, openDialog }: ScoringProps) {
+  return (
+    <main className="flex flex-1 flex-col gap-3 p-3">
+      <div className="grid flex-1 gap-3 md:grid-cols-[1fr_minmax(16rem,22rem)_1fr]">
+        <SideControls side={view.red} view={view} disabled={disabled} send={send} />
+        <section className="flex flex-col items-stretch gap-3 rounded-2xl bg-neutral-900 p-3">
+          {view.phase === 'encho' && (
+            <div className="rounded-lg bg-amber-400 py-1 text-center text-xl font-black text-black">
+              ENCHO
+            </div>
+          )}
+          <div
+            className={`font-clock tabular text-center text-7xl font-bold ${
+              view.timeExpired ? 'text-red-500' : view.timerRunning ? 'text-emerald-400' : ''
+            }`}
+          >
+            {view.timerMode === 'up' ? '+' : ''}
+            {view.timerText}
+          </div>
+          {view.timerRunning ? (
+            <BigButton tone="stop" disabled={disabled} onClick={() => send({ type: 'stopTimer' })}>
+              Stop
+            </BigButton>
+          ) : (
+            <BigButton
+              tone="go"
+              disabled={disabled || !view.canStartTimer}
+              onClick={() => send({ type: 'startTimer' })}
+            >
+              Start
+            </BigButton>
+          )}
+          <div className="grid grid-cols-4 gap-2">
+            {[-10, -1, 1, 10].map((s) => (
+              <SmallButton
+                key={s}
+                disabled={disabled || view.completed}
+                onClick={() => send({ type: 'adjustTime', deltaMs: s * 1000 })}
+              >
+                {s > 0 ? `+${s}` : s}s
+              </SmallButton>
+            ))}
+          </div>
+          <SmallButton disabled={disabled} onClick={() => openDialog('setTime')}>
+            Set time…
+          </SmallButton>
+          <div className="mt-auto flex flex-col gap-2">
+            {view.outcomeText && (
+              <p className="rounded-lg bg-amber-400/15 p-2 text-center font-semibold text-amber-300">
+                {view.outcomeText}
+              </p>
+            )}
+            {view.canStartEncho && (
+              <BigButton
+                tone="warn"
+                disabled={disabled}
+                onClick={() => send({ type: 'startEncho' })}
+              >
+                Start encho
+              </BigButton>
+            )}
+            <BigButton
+              tone="go"
+              disabled={disabled || !view.canComplete}
+              onClick={() => openDialog('complete')}
+            >
+              Finish match…
+            </BigButton>
+          </div>
+        </section>
+        <SideControls side={view.white} view={view} disabled={disabled} send={send} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <BigButton
+          tone="neutral"
+          disabled={disabled || !view.canUndo}
+          onClick={() => send({ type: 'undo' })}
+        >
+          ↶ Undo last
+        </BigButton>
+        <BigButton
+          tone="neutral"
+          disabled={disabled || !view.canDeclare}
+          onClick={() => openDialog('declare')}
+        >
+          Declare winner…
+        </BigButton>
+      </div>
+    </main>
+  );
+}
+
+function SideControls({
+  side,
+  view,
+  disabled,
+  send,
+}: {
+  side: SideView;
+  view: MatchView;
+  disabled: boolean;
+  send: (cmd: OperatorCommandInput) => Promise<boolean>;
+}) {
+  const red = side.side === 'red';
+  return (
+    <section
+      className={`flex flex-col gap-3 rounded-2xl p-3 ${red ? 'bg-aka-dark' : 'bg-neutral-200 text-neutral-950'} ${
+        side.isWinner ? 'ring-4 ring-amber-400' : ''
+      }`}
+    >
+      <div className="min-h-16">
+        <p className="text-sm font-bold tracking-widest uppercase opacity-70">
+          {red ? 'Red · Aka' : 'White · Shiro'}
+        </p>
+        <p className="truncate text-2xl font-bold">
+          {side.competitor?.name ?? sideName(side.side)}
+        </p>
+        {side.competitor?.dojo && <p className="truncate opacity-70">{side.competitor.dojo}</p>}
+      </div>
+      <div className="flex min-h-14 items-center gap-2" aria-label={`${side.score} points`}>
+        {side.points.map((p) => (
+          <span
+            key={p.seq}
+            className={`flex size-12 items-center justify-center rounded-full border-4 text-2xl font-black ${
+              red ? 'border-white' : 'border-neutral-900'
+            }`}
+          >
+            {p.symbol}
+          </span>
+        ))}
+        <span className="ml-auto text-xl font-bold">{'▲'.repeat(side.hansoku)}</span>
+      </div>
+      <div className="grid flex-1 grid-cols-2 gap-3">
+        {TECHNIQUES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            disabled={disabled || !view.canScore}
+            onClick={() => void send({ type: 'score', side: side.side, technique: t })}
+            className={`min-h-20 rounded-xl text-2xl font-black shadow active:scale-[0.97] disabled:opacity-40 ${
+              red ? 'bg-white text-aka-dark' : 'bg-neutral-900 text-white'
+            }`}
+          >
+            {TECHNIQUE_LABELS[t]}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={disabled || !view.canScore}
+        onClick={() => void send({ type: 'hansoku', side: side.side })}
+        className="min-h-16 rounded-xl border-4 border-amber-400 bg-amber-400/20 text-xl font-bold active:scale-[0.97] disabled:opacity-40"
+      >
+        Hansoku ▲ ({side.hansoku})
+      </button>
+    </section>
+  );
+}
+
+function QueuePanel({
+  finished,
+  queue,
+  disabled,
+  onLoad,
+}: {
+  finished: MatchView | null;
+  queue: MatchSummary[];
+  disabled: boolean;
+  onLoad: (matchId: number) => void;
+}) {
+  return (
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+      {finished && (
+        <div className="rounded-2xl bg-neutral-900 p-4">
+          <p className="text-sm tracking-widest text-neutral-400 uppercase">Last match</p>
+          <p className="text-xl font-semibold">{finished.outcomeText}</p>
+        </div>
+      )}
+      <h2 className="text-xl font-bold">Queue</h2>
+      {queue.length === 0 && (
+        <p className="text-neutral-400">No matches are queued on this court.</p>
+      )}
+      <ol className="flex flex-col gap-3">
+        {queue.map((m, i) => (
+          <li key={m.id} className="flex items-center gap-4 rounded-2xl bg-neutral-900 p-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-neutral-400">
+                {m.matchNumber !== null && `Match ${m.matchNumber}`}
+                {m.divisionName && ` · ${m.divisionName}`}
+              </p>
+              <p className="truncate text-lg">
+                <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>
+                <span className="text-neutral-500"> vs </span>
+                <span className="font-semibold">{m.white?.name ?? 'TBD'}</span>
+              </p>
+            </div>
+            {i === 0 && (
+              <BigButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
+                Load
+              </BigButton>
+            )}
+          </li>
+        ))}
+      </ol>
+    </main>
+  );
+}
+
+const REASON_PRESETS = ['Hantei (judges decision)', 'Injury', 'Withdrawal', 'No-show'];
+
+function DeclareDialog({
+  view,
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  view: MatchView;
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: (side: Side, resultType: DeclarableResultType, reason: string) => void;
+}) {
+  const [side, setSide] = useState<Side | null>(null);
+  const [resultType, setResultType] = useState<DeclarableResultType>('decision');
+  const [reason, setReason] = useState('');
+  return (
+    <Modal title="Declare a winner" onCancel={onCancel}>
+      <div className="grid grid-cols-2 gap-3">
+        {(['red', 'white'] as const).map((s) => (
+          <Choice key={s} selected={side === s} onClick={() => setSide(s)}>
+            {view[s].competitor?.name ?? sideName(s)} ({sideName(s)})
+          </Choice>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Choice selected={resultType === 'decision'} onClick={() => setResultType('decision')}>
+          Decision
+        </Choice>
+        <Choice selected={resultType === 'forfeit'} onClick={() => setResultType('forfeit')}>
+          Forfeit
+        </Choice>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {REASON_PRESETS.map((r) => (
+          <SmallButton key={r} onClick={() => setReason(r)}>
+            {r}
+          </SmallButton>
+        ))}
+      </div>
+      <label className="flex flex-col gap-1">
+        <span className="text-sm text-neutral-400">Reason (required)</span>
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          maxLength={500}
+          className="rounded-lg bg-neutral-800 px-3 py-3 text-lg"
+        />
+      </label>
+      <DialogActions
+        confirmLabel="Declare"
+        disabled={disabled || side === null || reason.trim() === ''}
+        onCancel={onCancel}
+        onConfirm={() => side && onConfirm(side, resultType, reason.trim())}
+      />
+    </Modal>
+  );
+}
+
+function SetTimeDialog({
+  view,
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  view: MatchView;
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: (ms: number) => void;
+}) {
+  const initial = Math.ceil(view.timerMs / 1000);
+  const [minutes, setMinutes] = useState(Math.floor(initial / 60));
+  const [seconds, setSeconds] = useState(initial % 60);
+  const ms = (minutes * 60 + seconds) * 1000;
+  return (
+    <Modal title="Set time" onCancel={onCancel}>
+      <div className="flex items-end justify-center gap-3">
+        <NumberField label="Min" value={minutes} max={60} onChange={setMinutes} />
+        <span className="pb-3 text-4xl">:</span>
+        <NumberField label="Sec" value={seconds} max={59} onChange={setSeconds} />
+      </div>
+      {view.phase === 'regulation' && (
+        <SmallButton onClick={() => onConfirm(view.matchTimeMs)} disabled={disabled}>
+          Reset to full match time ({formatClock(view.matchTimeMs)})
+        </SmallButton>
+      )}
+      <DialogActions
+        confirmLabel={`Set ${formatClock(ms)}`}
+        disabled={disabled || ms > 3_600_000}
+        onCancel={onCancel}
+        onConfirm={() => onConfirm(ms)}
+      />
+    </Modal>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  onChange: (v: number) => void;
+}) {
+  const clamp = (v: number) => Math.min(max, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0));
+  return (
+    <label className="flex flex-col items-center gap-1">
+      <span className="text-sm text-neutral-400">{label}</span>
+      <SmallButton onClick={() => onChange(clamp(value + 1))}>▲</SmallButton>
+      <input
+        inputMode="numeric"
+        aria-label={label === 'Min' ? 'Minutes' : 'Seconds'}
+        value={value}
+        onChange={(e) => onChange(clamp(Number(e.target.value)))}
+        className="font-clock w-24 rounded-lg bg-neutral-800 py-2 text-center text-4xl"
+      />
+      <SmallButton onClick={() => onChange(clamp(value - 1))}>▼</SmallButton>
+    </label>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Modal title={title} onCancel={onCancel}>
+      <p className="text-2xl font-semibold text-amber-300">{body}</p>
+      <DialogActions
+        confirmLabel={confirmLabel}
+        disabled={disabled}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />
+    </Modal>
+  );
+}
+
+function Modal({
+  title,
+  children,
+  onCancel,
+}: {
+  title: string;
+  children: ReactNode;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-10 flex items-center justify-center bg-black/70 p-4"
+      onClick={onCancel}
+    >
+      <div
+        role="dialog"
+        aria-label={title}
+        className="flex w-full max-w-lg flex-col gap-4 rounded-2xl bg-neutral-900 p-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="text-2xl font-bold">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function DialogActions({
+  confirmLabel,
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  confirmLabel: string;
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3 pt-2">
+      <BigButton tone="neutral" onClick={onCancel}>
+        Cancel
+      </BigButton>
+      <BigButton tone="go" disabled={disabled} onClick={onConfirm}>
+        {confirmLabel}
+      </BigButton>
+    </div>
+  );
+}
+
+const TONES = {
+  go: 'bg-emerald-600 text-white',
+  stop: 'bg-red-600 text-white',
+  warn: 'bg-amber-400 text-black',
+  neutral: 'bg-neutral-700 text-white',
+} as const;
+
+function BigButton({
+  tone,
+  disabled,
+  onClick,
+  children,
+}: {
+  tone: keyof typeof TONES;
+  disabled?: boolean;
+  onClick: () => unknown;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => void onClick()}
+      className={`min-h-16 rounded-xl px-6 text-xl font-bold active:scale-[0.98] disabled:opacity-40 ${TONES[tone]}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SmallButton({
+  disabled,
+  onClick,
+  children,
+}: {
+  disabled?: boolean;
+  onClick: () => unknown;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => void onClick()}
+      className="min-h-12 rounded-lg bg-neutral-800 px-3 text-lg font-semibold active:bg-neutral-700 disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Choice({
+  selected,
+  onClick,
+  children,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      className={`min-h-14 rounded-xl border-2 px-3 text-lg font-semibold ${
+        selected ? 'border-amber-400 bg-amber-400/20' : 'border-neutral-700 bg-neutral-800'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}

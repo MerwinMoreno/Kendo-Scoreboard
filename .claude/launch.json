@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "kendo-server",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "start", "-w", "server", "--", "--demo"],
+      "port": 3000
+    }
+  ]
+}

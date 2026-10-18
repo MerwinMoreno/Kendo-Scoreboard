@@ -25,7 +25,8 @@ export interface App {
 const SPA_ROUTE = /^\/(admin|court\/\d+\/(operator|display))(\/|$)/;
 
 export async function createApp(opts: AppOptions): Promise<App> {
-  const fastify = Fastify({ logger: opts.logger ?? false });
+  // Per-request logs would bury real problems on venue day; errors are still logged.
+  const fastify = Fastify({ logger: opts.logger ?? false, disableRequestLogging: true });
   const db = openDb(opts.dbPath);
 
   const io: IoServer = new Server(fastify.server, {

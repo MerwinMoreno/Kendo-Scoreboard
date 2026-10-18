@@ -11,6 +11,10 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "dev:server": "npm run dev -w server -- --demo",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "npm run build && npm run start -w server",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "npm run typecheck --workspaces --if-present",

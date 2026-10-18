@@ -1,0 +1,33 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-aka: #c8102e;
+  --color-aka-dark: #8a0b20;
+  --color-shiro: #f5f5f4;
+  --font-clock: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #0a0a0a;
+  color: #fafafa;
+  font-family: system-ui, 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans JP', sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

@@ -44,6 +44,13 @@ export const operatorCommandSchema = z.discriminatedUnion('type', [
 
 export type OperatorCommand = z.infer<typeof operatorCommandSchema>;
 
+/** An operator command before the connection adds its `clientCmdId` and `matchId`. */
+export type OperatorCommandInput = OperatorCommand extends infer C
+  ? C extends OperatorCommand
+    ? Omit<C, 'clientCmdId' | 'matchId'>
+    : never
+  : never;
+
 export const loadMatchCommandSchema = z.object({
   clientCmdId: base.clientCmdId,
   matchId: base.matchId,
