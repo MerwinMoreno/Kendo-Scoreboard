@@ -68,6 +68,11 @@ export function registerAdminRoutes(
 
   const tournamentOf = (req: FastifyRequest) => parse(tournamentQuerySchema, req.query).tournament;
   app.get('/api/tournaments', async () => ok(admin.listTournaments()));
+  app.post('/api/tournaments/:id/reopen', async (req) => ok(admin.reopenTournament(idOf(req))));
+  app.delete('/api/tournaments/:id', async (req) => {
+    admin.deleteTournament(idOf(req));
+    return ok(null);
+  });
   app.get('/api/tournament', async (req) => {
     const id = tournamentOf(req);
     const t = admin.tournament(id);

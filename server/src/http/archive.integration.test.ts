@@ -25,7 +25,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function call<T>(method: 'GET' | 'POST', url: string, payload?: unknown) {
+async function call<T>(method: 'GET' | 'POST' | 'DELETE', url: string, payload?: unknown) {
   const r = await app.fastify.inject({
     method,
     url,
@@ -36,7 +36,11 @@ async function call<T>(method: 'GET' | 'POST', url: string, payload?: unknown) {
     body: r.json() as { ok: boolean; data: T; error?: { code: string } },
   };
 }
-async function ok<T>(method: 'GET' | 'POST', url: string, payload?: unknown): Promise<T> {
+async function ok<T>(
+  method: 'GET' | 'POST' | 'DELETE',
+  url: string,
+  payload?: unknown,
+): Promise<T> {
   const r = await call<T>(method, url, payload);
   if (!r.body.ok) throw new Error(`${url}: ${r.body.error?.code}`);
   return r.body.data;
@@ -131,5 +135,82 @@ describe('tournament archive', () => {
     expect((await call('GET', '/api/history?tournament=999')).status).toBe(404);
     expect((await call('GET', '/api/players?tournament=999')).status).toBe(404);
     expect((await call('GET', '/api/tournament?tournament=abc')).status).toBe(400);
+  });
+});
+
+describe('reopening and deleting tournaments', () => {
+  it('reopens a past tournament as the current one, with its data intact', async () => {
+    const old = await lastYear();
+    const newer = await ok<TournamentDto>('POST', '/api/tournament', { name: 'Nationals 2026' });
+
+    const reopened = await ok<TournamentDto>('POST', `/api/tournaments/${old.t.id}/reopen`);
+    expect(reopened).toMatchObject({ id: old.t.id, current: true });
+    expect((await ok<TournamentDto>('GET', '/api/tournament')).name).toBe('Nationals 2025');
+    expect(await ok<MatchHistoryDto[]>('GET', '/api/history')).toHaveLength(1);
+    const list = await ok<TournamentSummaryDto[]>('GET', '/api/tournaments');
+    expect(list.find((t) => t.id === newer.id)?.current).toBe(false);
+
+    // Courts follow the current tournament: the court board is last year's courts again.
+    const board = await ok<{ court: { id: number } }[]>('GET', '/api/courts/board');
+    expect(board.map((b) => b.court.id)).toEqual(old.t.courts.map((c) => c.id));
+    // And switching back works too.
+    await ok('POST', `/api/tournaments/${newer.id}/reopen`);
+    expect((await ok<TournamentDto>('GET', '/api/tournament')).name).toBe('Nationals 2026');
+  });
+
+  it('refuses to switch tournaments while a match is being played', async () => {
+    const old = await lastYear();
+    const cur = await ok<TournamentDto>('POST', '/api/tournament', { name: 'Nationals 2026' });
+    await ok('POST', '/api/players/import/commit', {
+      csv: 'name,dojo,division\nCy,X,Open\nDi,X,Open',
+    });
+    const div = (await ok<DivisionDto[]>('GET', '/api/divisions'))[0]!;
+    const [cy, di] = await ok<PlayerDto[]>('GET', '/api/players');
+    const m = await ok<MatchHistoryDto>('POST', '/api/matches', {
+      divisionId: div.id,
+      redPlayerId: cy!.id,
+      whitePlayerId: di!.id,
+      courtId: cur.courts[2]!.id,
+    });
+    expect(app.matches.loadMatch(cur.courts[2]!.id, m.id, 'load-live').ok).toBe(true);
+
+    const r = await call('POST', `/api/tournaments/${old.t.id}/reopen`);
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ error: { code: 'MATCHES_IN_PROGRESS' } });
+    expect((await call('POST', '/api/tournament', { name: 'Another' })).body).toMatchObject({
+      error: { code: 'MATCHES_IN_PROGRESS' },
+    });
+  });
+
+  it('deletes a past tournament and everything in it, but never the current one', async () => {
+    const old = await lastYear();
+    const cur = await ok<TournamentDto>('POST', '/api/tournament', { name: 'Nationals 2026' });
+
+    expect((await call('DELETE', `/api/tournaments/${cur.id}`)).body).toMatchObject({
+      error: { code: 'TOURNAMENT_CURRENT' },
+    });
+
+    await ok('DELETE', `/api/tournaments/${old.t.id}`);
+    const list = await ok<TournamentSummaryDto[]>('GET', '/api/tournaments');
+    expect(list.map((t) => t.name)).toEqual(['Nationals 2026']);
+    expect((await call('GET', `/api/history?tournament=${old.t.id}`)).status).toBe(404);
+    expect((await call('GET', `/api/players/${old.ana.id}/history`)).status).toBe(404);
+
+    // Nothing from the old tournament is left behind in any table.
+    const db = app.db.$client;
+    for (const table of [
+      'courts',
+      'divisions',
+      'players',
+      'division_entries',
+      'brackets',
+      'matches',
+      'match_events',
+    ]) {
+      const n = (db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n;
+      const expected = table === 'courts' ? cur.courts.length : 0;
+      expect(n, table).toBe(expected);
+    }
+    expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 });

@@ -21,12 +21,15 @@ import {
   tournaments,
 } from '../db/schema.js';
 
-/** The MVP runs one tournament at a time: the most recently created one. */
-export function currentTournamentId(db: Db): number | null {
+/**
+ * One tournament runs at a time: the most recently created or reopened one (ties, e.g.
+ * data from before reopening existed, go to the newest).
+ */
+export function currentTournamentId(db: Executor): number | null {
   const row = db
     .select({ id: tournaments.id })
     .from(tournaments)
-    .orderBy(desc(tournaments.id))
+    .orderBy(desc(tournaments.activatedAt), desc(tournaments.id))
     .limit(1)
     .get();
   return row?.id ?? null;

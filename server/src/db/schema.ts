@@ -22,6 +22,8 @@ export const tournaments = sqliteTable('tournaments', {
   /** Display preferences, e.g. point symbols (Latin letters or kanji). */
   settingsJson: text('settings_json').notNull().default('{}'),
   createdAt: createdAt(),
+  /** When it was created or last reopened; the most recent one is the current tournament. */
+  activatedAt: integer('activated_at').notNull().default(0),
 });
 
 export const courts = sqliteTable(

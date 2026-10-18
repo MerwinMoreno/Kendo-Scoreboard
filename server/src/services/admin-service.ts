@@ -146,10 +146,15 @@ export class AdminService {
   /** Start a new tournament. The previous one stays in the database for history. */
   createTournament(raw: unknown): TournamentDto {
     const input = parse(createTournamentSchema, raw);
+    this.assertNothingInProgress();
     this.db.transaction((tx) => {
       const t = tx
         .insert(tournaments)
-        .values({ name: input.name, courtCount: input.courtCount })
+        .values({
+          name: input.name,
+          courtCount: input.courtCount,
+          activatedAt: nextActivation(tx),
+        })
         .returning()
         .get();
       for (let n = 1; n <= input.courtCount; n++) {
@@ -159,6 +164,82 @@ export class AdminService {
     this.opts.onCourtsChanged();
     this.opts.onChanged();
     return this.requireTournament();
+  }
+
+  /**
+   * Make a past tournament the current one again, e.g. to finish an event that ran over
+   * two days. Its courts, queues and unfinished matches come back exactly as they were.
+   */
+  reopenTournament(tournamentId: number): TournamentDto {
+    const target = this.requireTournament(tournamentId);
+    if (target.current) return target;
+    this.assertNothingInProgress();
+    this.db.transaction((tx) => {
+      tx.update(tournaments)
+        .set({ activatedAt: nextActivation(tx) })
+        .where(eq(tournaments.id, tournamentId))
+        .run();
+    });
+    this.opts.onCourtsChanged();
+    this.opts.onChanged();
+    return this.requireTournament();
+  }
+
+  /** Permanently delete a past tournament and everything in it. Never the current one. */
+  deleteTournament(tournamentId: number): void {
+    const t = this.requireTournament(tournamentId);
+    if (t.current) {
+      throw conflict(
+        'TOURNAMENT_CURRENT',
+        'This is the current tournament. Start or reopen another one before deleting it.',
+      );
+    }
+    this.db.transaction((tx) => {
+      const divisionIds = tx
+        .select({ id: divisions.id })
+        .from(divisions)
+        .where(eq(divisions.tournamentId, tournamentId))
+        .all()
+        .map((d) => d.id);
+      // Children before parents, so no foreign key is ever left dangling. Match events go
+      // with their matches (ON DELETE CASCADE).
+      tx.update(courts)
+        .set({ currentMatchId: null })
+        .where(eq(courts.tournamentId, tournamentId))
+        .run();
+      tx.delete(matches).where(eq(matches.tournamentId, tournamentId)).run();
+      if (divisionIds.length > 0) {
+        tx.delete(brackets).where(inArray(brackets.divisionId, divisionIds)).run();
+        tx.delete(divisionEntries).where(inArray(divisionEntries.divisionId, divisionIds)).run();
+      }
+      tx.delete(divisions).where(eq(divisions.tournamentId, tournamentId)).run();
+      tx.delete(players).where(eq(players.tournamentId, tournamentId)).run();
+      tx.delete(courts).where(eq(courts.tournamentId, tournamentId)).run();
+      tx.delete(tournaments).where(eq(tournaments.id, tournamentId)).run();
+    });
+    this.opts.onChanged([]);
+  }
+
+  /** Switching tournaments mid-match would strand a court; refuse while any is playing. */
+  private assertNothingInProgress(): void {
+    const currentId = currentTournamentId(this.db);
+    if (currentId === null) return;
+    const playing = this.db
+      .select({ number: courts.number })
+      .from(matches)
+      .innerJoin(courts, eq(courts.id, matches.courtId))
+      .where(and(eq(matches.tournamentId, currentId), eq(matches.status, 'in_progress')))
+      .all();
+    if (playing.length > 0) {
+      const list = playing
+        .map((c) => c.number)
+        .sort((a, b) => a - b)
+        .join(', ');
+      throw conflict(
+        'MATCHES_IN_PROGRESS',
+        `Court${playing.length > 1 ? 's' : ''} ${list} still ${playing.length > 1 ? 'have matches' : 'has a match'} in progress. Finish ${playing.length > 1 ? 'them' : 'it'} first.`,
+      );
+    }
   }
 
   updateTournament(raw: unknown): TournamentDto {
@@ -618,4 +699,13 @@ function ensureEntry(tx: Executor, divisionId: number, playerId: number): number
     .get();
   if (existing) return existing.id;
   return tx.insert(divisionEntries).values({ divisionId, playerId }).returning().get().id;
+}
+
+/** A timestamp later than every tournament's, so the activated one is clearly current. */
+function nextActivation(tx: Executor): number {
+  const last = tx
+    .select({ at: max(tournaments.activatedAt) })
+    .from(tournaments)
+    .get();
+  return Math.max(Date.now(), (last?.at ?? 0) + 1);
 }
