@@ -1,4 +1,4 @@
-import { DEFAULT_RULES } from '@kendo/shared';
+import { DEFAULT_RULES, playerKey } from '@kendo/shared';
 import type { Db } from '../db/client.js';
 import { courts, divisionEntries, divisions, matches, players, tournaments } from '../db/schema.js';
 import { currentTournamentId } from '../services/court-queries.js';
@@ -15,9 +15,6 @@ const DEMO_PLAYERS: [string, string][] = [
   'Daniel Lim',
   'Yuki Watanabe',
 ].map((name) => [name, DEMO_DOJO]);
-
-const normalize = (name: string, dojo: string) =>
-  `${name}|${dojo}`.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
 
 /**
  * Milestone 2 helper: if the database is empty, create a tournament with 4 courts and a
@@ -43,7 +40,7 @@ export function seedDemoIfEmpty(db: Db): boolean {
     const entryIds = DEMO_PLAYERS.map(([name, dojo]) => {
       const p = tx
         .insert(players)
-        .values({ tournamentId: t.id, name, dojo, normalizedKey: normalize(name, dojo) })
+        .values({ tournamentId: t.id, name, dojo, normalizedKey: playerKey(name, dojo) })
         .returning()
         .get();
       return tx

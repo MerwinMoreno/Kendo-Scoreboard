@@ -1,5 +1,6 @@
 import {
   projectMatch,
+  type AdminMatchDto,
   type CourtInfo,
   type CourtSnapshot,
   type MatchState,
@@ -38,14 +39,21 @@ const whiteEntry = alias(divisionEntries, 'white_entry');
 const redPlayer = alias(players, 'red_player');
 const whitePlayer = alias(players, 'white_player');
 
-function selectSummaries(db: Db, where: SQL | undefined) {
+/** Matches with player, division and court details, in queue order. */
+export function selectMatches(db: Db, where: SQL | undefined): AdminMatchDto[] {
   return db
     .select({
       id: matches.id,
       matchNumber: matches.matchNumber,
+      divisionId: matches.divisionId,
       divisionName: divisions.name,
       round: matches.round,
       status: matches.status,
+      courtId: matches.courtId,
+      courtNumber: courts.number,
+      queuePosition: matches.queuePosition,
+      winnerSide: matches.winnerSide,
+      resultType: matches.resultType,
       redEntryId: matches.redEntryId,
       redName: redPlayer.name,
       redDojo: redPlayer.dojo,
@@ -55,6 +63,7 @@ function selectSummaries(db: Db, where: SQL | undefined) {
     })
     .from(matches)
     .leftJoin(divisions, eq(divisions.id, matches.divisionId))
+    .leftJoin(courts, eq(courts.id, matches.courtId))
     .leftJoin(redEntry, eq(redEntry.id, matches.redEntryId))
     .leftJoin(redPlayer, eq(redPlayer.id, redEntry.playerId))
     .leftJoin(whiteEntry, eq(whiteEntry.id, matches.whiteEntryId))
@@ -62,12 +71,18 @@ function selectSummaries(db: Db, where: SQL | undefined) {
     .where(where)
     .orderBy(sql`${matches.queuePosition} is null`, asc(matches.queuePosition), asc(matches.id))
     .all()
-    .map((r): MatchSummary => ({
+    .map((r): AdminMatchDto => ({
       id: r.id,
       matchNumber: r.matchNumber,
+      divisionId: r.divisionId,
       divisionName: r.divisionName,
       round: r.round,
       status: r.status,
+      courtId: r.courtId,
+      courtNumber: r.courtNumber,
+      queuePosition: r.queuePosition,
+      winnerSide: r.winnerSide,
+      resultType: r.resultType,
       red:
         r.redEntryId !== null && r.redName !== null
           ? { entryId: r.redEntryId, name: r.redName, dojo: r.redDojo ?? '' }
@@ -79,15 +94,27 @@ function selectSummaries(db: Db, where: SQL | undefined) {
     }));
 }
 
+/** Screens only need the summary; keep socket payloads small. */
+const toSummary = (m: AdminMatchDto): MatchSummary => ({
+  id: m.id,
+  matchNumber: m.matchNumber,
+  divisionName: m.divisionName,
+  round: m.round,
+  status: m.status,
+  red: m.red,
+  white: m.white,
+});
+
 export function matchSummary(db: Db, matchId: number): MatchSummary | null {
-  return selectSummaries(db, eq(matches.id, matchId))[0] ?? null;
+  const m = selectMatches(db, eq(matches.id, matchId))[0];
+  return m ? toSummary(m) : null;
 }
 
+export const waitingOnCourt = (courtId: number) =>
+  and(eq(matches.courtId, courtId), inArray(matches.status, ['scheduled', 'on_deck']));
+
 export function courtQueue(db: Db, courtId: number): MatchSummary[] {
-  return selectSummaries(
-    db,
-    and(eq(matches.courtId, courtId), inArray(matches.status, ['scheduled', 'on_deck'])),
-  );
+  return selectMatches(db, waitingOnCourt(courtId)).map(toSummary);
 }
 
 /** Cached projection if present, otherwise a replay of the log. */

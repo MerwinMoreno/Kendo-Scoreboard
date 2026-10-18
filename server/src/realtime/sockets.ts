@@ -9,6 +9,7 @@ import {
 import type { Server, Socket } from 'socket.io';
 import type { z } from 'zod';
 import type { Db } from '../db/client.js';
+import { pinMatches } from '../http/admin-routes.js';
 import { courtSnapshot, findCourtByNumber } from '../services/court-queries.js';
 import type { MatchService } from '../services/match-service.js';
 
@@ -55,11 +56,31 @@ function handler<T>(
   };
 }
 
-export function registerSockets(io: IoServer, db: Db, matches: MatchService, log: Logger): void {
+export const ADMIN_ROOM = 'admin';
+
+export function registerSockets(
+  io: IoServer,
+  db: Db,
+  matches: MatchService,
+  log: Logger,
+  adminPin: string | null,
+): void {
   io.on('connection', (socket: IoSocket) => {
     socket.on('time:ping', (_clientSendMs, ack) => {
       if (typeof ack === 'function') ack(Date.now());
     });
+
+    socket.on(
+      'admin:join',
+      handler(log, (input) => {
+        const pin = (input as { pin?: unknown } | null)?.pin;
+        if (!pinMatches(adminPin, pin)) {
+          return { ok: false, error: { code: 'BAD_PIN', message: 'Admin PIN required' } };
+        }
+        void socket.join(ADMIN_ROOM);
+        return { ok: true, data: undefined };
+      }),
+    );
 
     socket.on(
       'court:join',

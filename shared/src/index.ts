@@ -11,3 +11,5 @@ export * from './reducer/decide.js';
 export * from './realtime/protocol.js';
 export * from './realtime/labels.js';
 export * from './realtime/view-model.js';
+export * from './domain/players.js';
+export * from './api/admin.js';

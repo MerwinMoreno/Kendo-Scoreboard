@@ -12,6 +12,8 @@ export interface ServerConfig {
   webDistDir: string;
   /** Seed demo data into an empty database. */
   demo: boolean;
+  /** Optional shared PIN required for admin changes. */
+  adminPin: string | null;
 }
 
 export function loadConfig(argv = process.argv, env = process.env): ServerConfig {
@@ -21,6 +23,7 @@ export function loadConfig(argv = process.argv, env = process.env): ServerConfig
     dbPath: resolve(env.DB_PATH ?? resolve(repoRoot, 'data/kendo.db')),
     webDistDir: resolve(repoRoot, 'web/dist'),
     demo: argv.includes('--demo') || env.DEMO === '1',
+    adminPin: env.ADMIN_PIN?.trim() ? env.ADMIN_PIN.trim() : null,
   };
 }
 

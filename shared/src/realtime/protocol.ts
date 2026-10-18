@@ -55,6 +55,7 @@ export type ErrorCode =
   | 'MATCH_NOT_FOUND'
   | 'WRONG_MATCH'
   | 'COURT_BUSY'
+  | 'BAD_PIN'
   | 'INTERNAL'
   | DecideErrorCode;
 
@@ -68,9 +69,14 @@ export type Ack<T = undefined> = { ok: true; data: T } | { ok: false; error: Err
 /** Socket.IO event maps, shared so both ends are type-checked. */
 export interface ServerToClientEvents {
   'court:state': (snapshot: CourtSnapshot) => void;
+  /** Lightweight nudge to admin screens: something changed, refetch. */
+  'admin:changed': () => void;
+  /** The tournament or its courts changed; court screens should join again. */
+  'court:rejoin': () => void;
 }
 
 export interface ClientToServerEvents {
+  'admin:join': (req: { pin: string | null }, ack: (res: Ack) => void) => void;
   'court:join': (req: JoinCourt, ack: (res: Ack<CourtSnapshot>) => void) => void;
   'time:ping': (clientSendMs: number, ack: (serverNowMs: number) => void) => void;
   'match:load': (cmd: LoadMatchCommand, ack: (res: Ack) => void) => void;

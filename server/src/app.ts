@@ -1,16 +1,24 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
 import { openDb, type Db } from './db/client.js';
-import { broadcastCourt, registerSockets, type IoServer } from './realtime/sockets.js';
+import { courts } from './db/schema.js';
+import { registerAdminRoutes } from './http/admin-routes.js';
+import { HttpError } from './http/errors.js';
+import { ADMIN_ROOM, broadcastCourt, registerSockets, type IoServer } from './realtime/sockets.js';
+import { AdminService } from './services/admin-service.js';
+import { currentTournamentId } from './services/court-queries.js';
 import { MatchService } from './services/match-service.js';
 
 export interface AppOptions {
   dbPath: string;
   webDistDir?: string;
   logger?: boolean;
+  /** When set, admin changes require this PIN. */
+  adminPin?: string | null;
 }
 
 export interface App {
@@ -18,6 +26,7 @@ export interface App {
   io: IoServer;
   db: Db;
   matches: MatchService;
+  admin: AdminService;
   close: () => Promise<void>;
 }
 
@@ -26,8 +35,12 @@ const SPA_ROUTE = /^\/(admin|court\/\d+\/(operator|display))(\/|$)/;
 
 export async function createApp(opts: AppOptions): Promise<App> {
   // Per-request logs would bury real problems on venue day; errors are still logged.
-  const fastify = Fastify({ logger: opts.logger ?? false, disableRequestLogging: true });
+  const fastify = Fastify({
+    logger: opts.logger ?? false,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
+  });
   const db = openDb(opts.dbPath);
+  const adminPin = opts.adminPin ? opts.adminPin : null;
 
   const io: IoServer = new Server(fastify.server, {
     // Displays may sit on flaky Wi-Fi; detect dead links within ~10 s.
@@ -35,27 +48,61 @@ export async function createApp(opts: AppOptions): Promise<App> {
     pingTimeout: 5_000,
   });
 
+  const notifyAdmins = () => io.to(ADMIN_ROOM).emit('admin:changed');
+
   const matches = new MatchService(db, {
-    onCourtChanged: (courtId) => broadcastCourt(io, db, courtId),
+    onCourtChanged: (courtId) => {
+      broadcastCourt(io, db, courtId);
+      notifyAdmins();
+    },
     log: fastify.log,
   });
-  registerSockets(io, db, matches, fastify.log);
+
+  const admin = new AdminService(db, {
+    pinRequired: adminPin !== null,
+    // Court ids change with a new tournament or court count; screens must rejoin.
+    onCourtsChanged: () => io.emit('court:rejoin'),
+    onChanged: (courtIds) => {
+      const ids = courtIds ?? allCourtIds(db);
+      for (const id of ids) broadcastCourt(io, db, id);
+      notifyAdmins();
+    },
+  });
+
+  registerSockets(io, db, matches, fastify.log, adminPin);
+
+  fastify.setErrorHandler((err: FastifyError | HttpError, _req, reply) => {
+    if (err instanceof HttpError) {
+      return reply
+        .code(err.status)
+        .send({ ok: false, error: { code: err.code, message: err.message, ...err.extra } });
+    }
+    // Malformed JSON and similar client errors carry a 4xx status from Fastify.
+    if (err.statusCode !== undefined && err.statusCode < 500) {
+      return reply
+        .code(err.statusCode)
+        .send({ ok: false, error: { code: 'VALIDATION', message: err.message } });
+    }
+    fastify.log.error(err);
+    return reply
+      .code(500)
+      .send({ ok: false, error: { code: 'INTERNAL', message: 'Server error; please retry' } });
+  });
 
   fastify.get('/api/health', async () => ({ ok: true, serverNow: Date.now() }));
+  registerAdminRoutes(fastify, admin, adminPin);
 
   const hasWeb = opts.webDistDir !== undefined && existsSync(join(opts.webDistDir, 'index.html'));
   if (hasWeb && opts.webDistDir) {
     await fastify.register(fastifyStatic, { root: opts.webDistDir, wildcard: false });
-    fastify.setNotFoundHandler((req, reply) => {
-      const path = req.url.split('?')[0] ?? '';
-      if (req.method === 'GET' && (path === '/' || SPA_ROUTE.test(path))) {
-        return reply.sendFile('index.html');
-      }
-      return reply
-        .code(404)
-        .send({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
-    });
   }
+  fastify.setNotFoundHandler((req, reply) => {
+    const path = req.url.split('?')[0] ?? '';
+    if (hasWeb && req.method === 'GET' && (path === '/' || SPA_ROUTE.test(path))) {
+      return reply.sendFile('index.html');
+    }
+    return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
+  });
 
   // Drop websocket clients before Fastify closes the HTTP server, or open upgrades keep it alive.
   fastify.addHook('preClose', async () => {
@@ -69,5 +116,16 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   matches.recoverTimers();
 
-  return { fastify, io, db, matches, close: () => fastify.close() };
+  return { fastify, io, db, matches, admin, close: () => fastify.close() };
+}
+
+function allCourtIds(db: Db): number[] {
+  const tournamentId = currentTournamentId(db);
+  if (tournamentId === null) return [];
+  return db
+    .select({ id: courts.id })
+    .from(courts)
+    .where(eq(courts.tournamentId, tournamentId))
+    .all()
+    .map((c) => c.id);
 }

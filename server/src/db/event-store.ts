@@ -1,9 +1,9 @@
 import { parseMatchEvent, projectMatch, type MatchEvent, type MatchState } from '@kendo/shared';
 import { and, asc, eq } from 'drizzle-orm';
-import type { Db } from './client.js';
+import type { Db, Executor } from './client.js';
 import { matchEvents, matches } from './schema.js';
 
-export function loadMatchEvents(db: Db, matchId: number): MatchEvent[] {
+export function loadMatchEvents(db: Executor, matchId: number): MatchEvent[] {
   const rows = db
     .select()
     .from(matchEvents)
@@ -38,7 +38,7 @@ export interface AppendOptions {
   courtId: number | null;
   clientCmdId: string | null;
   /** Runs inside the same transaction, after the projection is refreshed. */
-  afterAppend?: (tx: Db, state: MatchState, newEvents: readonly MatchEvent[]) => void;
+  afterAppend?: (tx: Executor, state: MatchState, newEvents: readonly MatchEvent[]) => void;
 }
 
 /**
@@ -68,12 +68,12 @@ export function appendMatchEvents(
         })
         .run();
     }
-    const state = projectMatch(loadMatchEvents(tx as unknown as Db, matchId));
+    const state = projectMatch(loadMatchEvents(tx, matchId));
     tx.update(matches)
       .set({ stateJson: JSON.stringify(state), lastSeq: state.lastSeq, updatedAt: Date.now() })
       .where(eq(matches.id, matchId))
       .run();
-    opts.afterAppend?.(tx as unknown as Db, state, newEvents);
+    opts.afterAppend?.(tx, state, newEvents);
     return state;
   });
 }

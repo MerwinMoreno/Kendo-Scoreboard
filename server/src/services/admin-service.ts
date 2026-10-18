@@ -1,0 +1,508 @@
+import {
+  describeOutcome,
+  matchOutcome,
+  matchProgress,
+  playerKey,
+  rulesConfigSchema,
+  type AdminMatchDto,
+  type CourtBoardDto,
+  type DivisionDto,
+  type PlayerDto,
+  type TournamentDto,
+  assignCourtSchema,
+  createMatchSchema,
+  createPlayerSchema,
+  createTournamentSchema,
+  divisionInputSchema,
+  queueOrderSchema,
+  updateTournamentSchema,
+} from '@kendo/shared';
+import { and, asc, count, eq, inArray, max, ne, or, type SQL } from 'drizzle-orm';
+import type { Db, Executor } from '../db/client.js';
+import { courts, divisionEntries, divisions, matches, players, tournaments } from '../db/schema.js';
+import { conflict, HttpError, notFound, parse } from '../http/errors.js';
+import {
+  courtQueue,
+  currentTournamentId,
+  matchState,
+  matchSummary,
+  selectMatches,
+} from './court-queries.js';
+import { normalizeQueue } from './queue.js';
+
+export interface AdminServiceOptions {
+  /** Called after a change; `courtIds` are courts whose screens must refresh (all if omitted). */
+  onChanged: (courtIds?: number[]) => void;
+  /** Called when courts are created or removed. */
+  onCourtsChanged: () => void;
+  pinRequired: boolean;
+}
+
+/**
+ * Tournament setup: courts, players, divisions, matches and court queues. Scoring is
+ * not touched here; that is MatchService's job.
+ */
+export class AdminService {
+  constructor(
+    private readonly db: Db,
+    private readonly opts: AdminServiceOptions,
+  ) {}
+
+  // ---- tournament & courts ------------------------------------------------
+
+  tournament(): TournamentDto | null {
+    const id = currentTournamentId(this.db);
+    if (id === null) return null;
+    const t = this.db.select().from(tournaments).where(eq(tournaments.id, id)).get();
+    if (!t) return null;
+    const courtRows = this.db
+      .select({ id: courts.id, number: courts.number, name: courts.name })
+      .from(courts)
+      .where(eq(courts.tournamentId, id))
+      .orderBy(asc(courts.number))
+      .all();
+    return { id: t.id, name: t.name, courts: courtRows, pinRequired: this.opts.pinRequired };
+  }
+
+  /** Start a new tournament. The previous one stays in the database for history. */
+  createTournament(raw: unknown): TournamentDto {
+    const input = parse(createTournamentSchema, raw);
+    this.db.transaction((tx) => {
+      const t = tx
+        .insert(tournaments)
+        .values({ name: input.name, courtCount: input.courtCount })
+        .returning()
+        .get();
+      for (let n = 1; n <= input.courtCount; n++) {
+        tx.insert(courts).values({ tournamentId: t.id, number: n }).run();
+      }
+    });
+    this.opts.onCourtsChanged();
+    this.opts.onChanged();
+    return this.requireTournament();
+  }
+
+  updateTournament(raw: unknown): TournamentDto {
+    const input = parse(updateTournamentSchema, raw);
+    const t = this.requireTournament();
+    this.db.transaction((tx) => {
+      if (input.name !== undefined) {
+        tx.update(tournaments).set({ name: input.name }).where(eq(tournaments.id, t.id)).run();
+      }
+      const courtCount = input.courtCount;
+      if (courtCount !== undefined) {
+        const current = t.courts.length;
+        for (let n = current + 1; n <= courtCount; n++) {
+          tx.insert(courts).values({ tournamentId: t.id, number: n }).run();
+        }
+        const removed = t.courts.filter((c) => c.number > courtCount);
+        for (const c of removed) {
+          const used = tx
+            .select({ n: count() })
+            .from(matches)
+            .where(eq(matches.courtId, c.id))
+            .get();
+          if ((used?.n ?? 0) > 0) {
+            throw conflict(
+              'COURT_IN_USE',
+              `Court ${c.number} has matches. Move them to another court first.`,
+            );
+          }
+          tx.delete(courts).where(eq(courts.id, c.id)).run();
+        }
+        tx.update(tournaments).set({ courtCount }).where(eq(tournaments.id, t.id)).run();
+      }
+    });
+    if (input.courtCount !== undefined) this.opts.onCourtsChanged();
+    this.opts.onChanged();
+    return this.requireTournament();
+  }
+
+  courtBoard(): CourtBoardDto[] {
+    const t = this.requireTournament();
+    return t.courts.map((court) => {
+      const row = this.db
+        .select({ currentMatchId: courts.currentMatchId })
+        .from(courts)
+        .where(eq(courts.id, court.id))
+        .get();
+      const currentId = row?.currentMatchId ?? null;
+      const summary = currentId !== null ? matchSummary(this.db, currentId) : null;
+      let current: CourtBoardDto['current'] = null;
+      if (summary) {
+        const state = matchState(this.db, summary.id);
+        const outcome = matchOutcome(state);
+        current = {
+          match: summary,
+          progress: matchProgress(state),
+          outcomeText: outcome ? describeOutcome(outcome, summary[outcome.winner]) : null,
+        };
+      }
+      return { court, current, queue: courtQueue(this.db, court.id) };
+    });
+  }
+
+  // ---- players --------------------------------------------------------------
+
+  listPlayers(): PlayerDto[] {
+    const t = this.requireTournament();
+    const rows = this.db
+      .select()
+      .from(players)
+      .where(eq(players.tournamentId, t.id))
+      .orderBy(asc(players.name))
+      .all();
+    const counts = this.matchCountsByPlayer(t.id);
+    return rows.map((p) => this.toPlayerDto(p, counts.get(p.id) ?? 0));
+  }
+
+  createPlayer(raw: unknown): PlayerDto {
+    const input = parse(createPlayerSchema, raw);
+    const t = this.requireTournament();
+    const key = playerKey(input.name, input.dojo);
+    if (!input.allowDuplicate) this.assertNotDuplicate(t.id, key, null);
+    const p = this.db
+      .insert(players)
+      .values({
+        tournamentId: t.id,
+        name: input.name,
+        dojo: input.dojo,
+        rank: input.rank,
+        notes: input.notes,
+        normalizedKey: key,
+      })
+      .returning()
+      .get();
+    this.opts.onChanged([]);
+    return this.toPlayerDto(p, 0);
+  }
+
+  updatePlayer(id: number, raw: unknown): PlayerDto {
+    const input = parse(createPlayerSchema, raw);
+    const existing = this.requirePlayer(id);
+    const key = playerKey(input.name, input.dojo);
+    if (!input.allowDuplicate) this.assertNotDuplicate(existing.tournamentId, key, id);
+    const p = this.db
+      .update(players)
+      .set({
+        name: input.name,
+        dojo: input.dojo,
+        rank: input.rank,
+        notes: input.notes,
+        normalizedKey: key,
+      })
+      .where(eq(players.id, id))
+      .returning()
+      .get();
+    // Names appear on every screen showing this player's matches.
+    this.opts.onChanged();
+    return this.toPlayerDto(p, this.matchCountsByPlayer(existing.tournamentId).get(id) ?? 0);
+  }
+
+  deletePlayer(id: number): void {
+    const p = this.requirePlayer(id);
+    if ((this.matchCountsByPlayer(p.tournamentId).get(id) ?? 0) > 0) {
+      throw conflict('PLAYER_IN_MATCHES', `${p.name} is in a match. Delete the match first.`);
+    }
+    this.db.transaction((tx) => {
+      tx.delete(divisionEntries).where(eq(divisionEntries.playerId, id)).run();
+      tx.delete(players).where(eq(players.id, id)).run();
+    });
+    this.opts.onChanged([]);
+  }
+
+  // ---- divisions ------------------------------------------------------------
+
+  listDivisions(): DivisionDto[] {
+    const t = this.requireTournament();
+    const rows = this.db
+      .select()
+      .from(divisions)
+      .where(eq(divisions.tournamentId, t.id))
+      .orderBy(asc(divisions.name))
+      .all();
+    const counts = new Map(
+      this.db
+        .select({ divisionId: matches.divisionId, n: count() })
+        .from(matches)
+        .where(eq(matches.tournamentId, t.id))
+        .groupBy(matches.divisionId)
+        .all()
+        .map((r) => [r.divisionId, r.n]),
+    );
+    return rows.map((d) => ({
+      id: d.id,
+      name: d.name,
+      rules: rulesConfigSchema.parse(JSON.parse(d.rulesJson)),
+      matchCount: counts.get(d.id) ?? 0,
+    }));
+  }
+
+  createDivision(raw: unknown): DivisionDto {
+    const input = parse(divisionInputSchema, raw);
+    const t = this.requireTournament();
+    const d = this.db
+      .insert(divisions)
+      .values({ tournamentId: t.id, name: input.name, rulesJson: JSON.stringify(input.rules) })
+      .returning()
+      .get();
+    this.opts.onChanged([]);
+    return { id: d.id, name: d.name, rules: input.rules, matchCount: 0 };
+  }
+
+  /** Rule changes apply to matches loaded afterwards; loaded matches keep their snapshot. */
+  updateDivision(id: number, raw: unknown): DivisionDto {
+    const input = parse(divisionInputSchema, raw);
+    this.requireDivision(id);
+    this.db
+      .update(divisions)
+      .set({ name: input.name, rulesJson: JSON.stringify(input.rules) })
+      .where(eq(divisions.id, id))
+      .run();
+    this.opts.onChanged();
+    const dto = this.listDivisions().find((d) => d.id === id);
+    if (!dto) throw notFound('Division');
+    return dto;
+  }
+
+  deleteDivision(id: number): void {
+    this.requireDivision(id);
+    const used = this.db
+      .select({ n: count() })
+      .from(matches)
+      .where(eq(matches.divisionId, id))
+      .get();
+    if ((used?.n ?? 0) > 0) {
+      throw conflict('DIVISION_IN_USE', 'This division has matches. Delete them first.');
+    }
+    this.db.transaction((tx) => {
+      tx.delete(divisionEntries).where(eq(divisionEntries.divisionId, id)).run();
+      tx.delete(divisions).where(eq(divisions.id, id)).run();
+    });
+    this.opts.onChanged([]);
+  }
+
+  // ---- matches & queues -------------------------------------------------------
+
+  listMatches(): AdminMatchDto[] {
+    const t = this.requireTournament();
+    return selectMatches(this.db, eq(matches.tournamentId, t.id)).sort(
+      (a, b) => (a.matchNumber ?? 0) - (b.matchNumber ?? 0),
+    );
+  }
+
+  createMatch(raw: unknown): AdminMatchDto {
+    const input = parse(createMatchSchema, raw);
+    const t = this.requireTournament();
+    const division = this.requireDivision(input.divisionId);
+    const red = this.requirePlayer(input.redPlayerId);
+    const white = this.requirePlayer(input.whitePlayerId);
+    if (
+      division.tournamentId !== t.id ||
+      red.tournamentId !== t.id ||
+      white.tournamentId !== t.id
+    ) {
+      throw new HttpError(400, 'VALIDATION', 'Division and players must belong to this tournament');
+    }
+    if (input.courtId !== null) this.requireCourt(input.courtId, t.id);
+
+    const matchId = this.db.transaction((tx) => {
+      const redEntryId = ensureEntry(tx, division.id, red.id);
+      const whiteEntryId = ensureEntry(tx, division.id, white.id);
+      const last = tx
+        .select({ n: max(matches.matchNumber) })
+        .from(matches)
+        .where(eq(matches.tournamentId, t.id))
+        .get();
+      const m = tx
+        .insert(matches)
+        .values({
+          tournamentId: t.id,
+          divisionId: division.id,
+          redEntryId,
+          whiteEntryId,
+          courtId: input.courtId,
+          queuePosition: input.courtId !== null ? Number.MAX_SAFE_INTEGER : null,
+          matchNumber: (last?.n ?? 0) + 1,
+        })
+        .returning()
+        .get();
+      if (input.courtId !== null) normalizeQueue(tx, input.courtId);
+      return m.id;
+    });
+    this.opts.onChanged(input.courtId !== null ? [input.courtId] : []);
+    return this.requireMatchDto(matchId);
+  }
+
+  /** Move a waiting match to the end of another court's queue, or unassign it (null). */
+  assignCourt(matchId: number, raw: unknown): AdminMatchDto {
+    const input = parse(assignCourtSchema, raw);
+    const m = this.requireWaitingMatch(matchId);
+    if (input.courtId !== null) this.requireCourt(input.courtId, m.tournamentId);
+    if (m.courtId === input.courtId) return this.requireMatchDto(matchId);
+    this.db.transaction((tx) => {
+      tx.update(matches)
+        .set({
+          courtId: input.courtId,
+          queuePosition: input.courtId !== null ? Number.MAX_SAFE_INTEGER : null,
+          status: 'scheduled',
+        })
+        .where(eq(matches.id, matchId))
+        .run();
+      if (m.courtId !== null) normalizeQueue(tx, m.courtId);
+      if (input.courtId !== null) normalizeQueue(tx, input.courtId);
+    });
+    this.opts.onChanged([m.courtId, input.courtId].filter((c): c is number => c !== null));
+    return this.requireMatchDto(matchId);
+  }
+
+  /** Set a court's queue order. The list must contain exactly the court's waiting matches. */
+  reorderQueue(courtId: number, raw: unknown): void {
+    const input = parse(queueOrderSchema, raw);
+    const t = this.requireTournament();
+    this.requireCourt(courtId, t.id);
+    const waiting = courtQueue(this.db, courtId).map((m) => m.id);
+    const same =
+      waiting.length === input.matchIds.length &&
+      new Set(input.matchIds).size === input.matchIds.length &&
+      input.matchIds.every((id) => waiting.includes(id));
+    if (!same) {
+      throw conflict(
+        'QUEUE_CHANGED',
+        'The queue changed while you were editing. Refresh and try again.',
+      );
+    }
+    this.db.transaction((tx) => {
+      input.matchIds.forEach((id, i) => {
+        tx.update(matches).set({ queuePosition: i }).where(eq(matches.id, id)).run();
+      });
+      normalizeQueue(tx, courtId);
+    });
+    this.opts.onChanged([courtId]);
+  }
+
+  /** Only matches that have never been loaded can be deleted. */
+  deleteMatch(matchId: number): void {
+    const m = this.requireWaitingMatch(matchId);
+    if (m.lastSeq > 0) {
+      throw conflict('MATCH_STARTED', 'This match has already been played and cannot be deleted.');
+    }
+    this.db.transaction((tx) => {
+      tx.delete(matches).where(eq(matches.id, matchId)).run();
+      if (m.courtId !== null) normalizeQueue(tx, m.courtId);
+    });
+    this.opts.onChanged(m.courtId !== null ? [m.courtId] : []);
+  }
+
+  // ---- helpers ------------------------------------------------------------------
+
+  private requireTournament(): TournamentDto {
+    const t = this.tournament();
+    if (!t) throw new HttpError(409, 'NO_TOURNAMENT', 'Create a tournament first');
+    return t;
+  }
+
+  private requirePlayer(id: number) {
+    const p = this.db.select().from(players).where(eq(players.id, id)).get();
+    if (!p) throw notFound('Player');
+    return p;
+  }
+
+  private requireDivision(id: number) {
+    const d = this.db.select().from(divisions).where(eq(divisions.id, id)).get();
+    if (!d) throw notFound('Division');
+    return d;
+  }
+
+  private requireCourt(id: number, tournamentId: number) {
+    const c = this.db
+      .select()
+      .from(courts)
+      .where(and(eq(courts.id, id), eq(courts.tournamentId, tournamentId)))
+      .get();
+    if (!c) throw notFound('Court');
+    return c;
+  }
+
+  private requireWaitingMatch(id: number) {
+    const m = this.db.select().from(matches).where(eq(matches.id, id)).get();
+    if (!m) throw notFound('Match');
+    if (m.status !== 'scheduled' && m.status !== 'on_deck') {
+      throw conflict('MATCH_STARTED', 'Only matches that are still waiting can be changed here.');
+    }
+    return m;
+  }
+
+  private requireMatchDto(id: number): AdminMatchDto {
+    const m = selectMatches(this.db, eq(matches.id, id))[0];
+    if (!m) throw notFound('Match');
+    return m;
+  }
+
+  private assertNotDuplicate(tournamentId: number, key: string, exceptId: number | null): void {
+    const conditions: SQL[] = [
+      eq(players.tournamentId, tournamentId),
+      eq(players.normalizedKey, key),
+    ];
+    if (exceptId !== null) conditions.push(ne(players.id, exceptId));
+    const dup = this.db
+      .select()
+      .from(players)
+      .where(and(...conditions))
+      .get();
+    if (dup) {
+      const counts = this.matchCountsByPlayer(tournamentId);
+      throw conflict(
+        'DUPLICATE_PLAYER',
+        `${dup.name}${dup.dojo ? ` (${dup.dojo})` : ''} is already registered.`,
+        { existing: this.toPlayerDto(dup, counts.get(dup.id) ?? 0) },
+      );
+    }
+  }
+
+  private matchCountsByPlayer(tournamentId: number): Map<number, number> {
+    const entryPlayer = new Map(
+      this.db
+        .select({ id: divisionEntries.id, playerId: divisionEntries.playerId })
+        .from(divisionEntries)
+        .innerJoin(divisions, eq(divisions.id, divisionEntries.divisionId))
+        .where(eq(divisions.tournamentId, tournamentId))
+        .all()
+        .map((e) => [e.id, e.playerId]),
+    );
+    const counts = new Map<number, number>();
+    const ids = [...entryPlayer.keys()];
+    if (ids.length === 0) return counts;
+    const rows = this.db
+      .select({ red: matches.redEntryId, white: matches.whiteEntryId })
+      .from(matches)
+      .where(
+        and(
+          eq(matches.tournamentId, tournamentId),
+          or(inArray(matches.redEntryId, ids), inArray(matches.whiteEntryId, ids)),
+        ),
+      )
+      .all();
+    for (const r of rows) {
+      for (const entryId of [r.red, r.white]) {
+        const playerId = entryId !== null ? entryPlayer.get(entryId) : undefined;
+        if (playerId !== undefined) counts.set(playerId, (counts.get(playerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  private toPlayerDto(p: typeof players.$inferSelect, matchCount: number): PlayerDto {
+    return { id: p.id, name: p.name, dojo: p.dojo, rank: p.rank, notes: p.notes, matchCount };
+  }
+}
+
+function ensureEntry(tx: Executor, divisionId: number, playerId: number): number {
+  const existing = tx
+    .select({ id: divisionEntries.id })
+    .from(divisionEntries)
+    .where(and(eq(divisionEntries.divisionId, divisionId), eq(divisionEntries.playerId, playerId)))
+    .get();
+  if (existing) return existing.id;
+  return tx.insert(divisionEntries).values({ divisionId, playerId }).returning().get().id;
+}

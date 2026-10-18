@@ -3,7 +3,12 @@ import { lanAddresses, loadConfig } from './config.js';
 import { seedDemoIfEmpty } from './dev/demo-seed.js';
 
 const config = loadConfig();
-const app = await createApp({ dbPath: config.dbPath, webDistDir: config.webDistDir, logger: true });
+const app = await createApp({
+  dbPath: config.dbPath,
+  webDistDir: config.webDistDir,
+  logger: true,
+  adminPin: config.adminPin,
+});
 
 if (config.demo && seedDemoIfEmpty(app.db)) app.fastify.log.info('Seeded demo tournament');
 
@@ -22,6 +27,9 @@ const lines = [
     ];
   }),
   `Database: ${config.dbPath}`,
+  config.adminPin
+    ? 'Admin PIN: required (set by ADMIN_PIN)'
+    : 'Admin PIN: not set (anyone on the network can edit)',
   '',
 ];
 console.log(lines.join('\n'));

@@ -13,10 +13,11 @@ import {
   type RulesConfig,
 } from '@kendo/shared';
 import { eq, isNotNull } from 'drizzle-orm';
-import type { Db } from '../db/client.js';
+import type { Db, Executor } from '../db/client.js';
 import { appendMatchEvents, hasCommand, loadMatchEvents } from '../db/event-store.js';
 import { courts, divisions, matches } from '../db/schema.js';
 import { matchState } from './court-queries.js';
+import { normalizeQueue } from './queue.js';
 
 export interface MatchServiceOptions {
   /** Called after any change to a court, so it can be broadcast. */
@@ -194,7 +195,7 @@ export class MatchService {
 
 /** Keep the matches/courts rows in step with lifecycle events, inside the append transaction. */
 function syncMatchRow(
-  tx: Db,
+  tx: Executor,
   matchId: number,
   courtId: number,
   state: MatchState,
@@ -207,6 +208,7 @@ function syncMatchRow(
       .where(eq(matches.id, matchId))
       .run();
     tx.update(courts).set({ currentMatchId: matchId }).where(eq(courts.id, courtId)).run();
+    normalizeQueue(tx, courtId);
   }
   const outcome = state.override ?? state.finalOutcome;
   if (state.completed && outcome) {
