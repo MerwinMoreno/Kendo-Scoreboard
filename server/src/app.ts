@@ -10,10 +10,13 @@ import { registerAdminRoutes } from './http/admin-routes.js';
 import { HttpError } from './http/errors.js';
 import { ADMIN_ROOM, broadcastCourt, registerSockets, type IoServer } from './realtime/sockets.js';
 import { AdminService } from './services/admin-service.js';
+import { findBrowser, PdfRenderer } from './pdf/pdf-renderer.js';
 import { BracketService } from './services/bracket-service.js';
+import { HistoryService } from './services/history-service.js';
 import { ImportService } from './services/import-service.js';
 import { currentTournamentId } from './services/court-queries.js';
 import { MatchService } from './services/match-service.js';
+import { ReportService } from './services/report-service.js';
 
 export interface AppOptions {
   dbPath: string;
@@ -21,6 +24,8 @@ export interface AppOptions {
   logger?: boolean;
   /** When set, admin changes require this PIN. */
   adminPin?: string | null;
+  /** Browser used for PDF export; null disables it, undefined auto-detects. */
+  browserPath?: string | null;
 }
 
 export interface App {
@@ -97,7 +102,10 @@ export async function createApp(opts: AppOptions): Promise<App> {
   }));
   const brackets = new BracketService(db, { onChanged: notifyChange });
   const imports = new ImportService(db, () => notifyChange([]));
-  registerAdminRoutes(fastify, { admin, brackets, imports, matches }, adminPin);
+  const history = new HistoryService(db);
+  const pdf = new PdfRenderer(opts.browserPath === undefined ? findBrowser() : opts.browserPath);
+  const reports = new ReportService(db, brackets, history, pdf);
+  registerAdminRoutes(fastify, { admin, brackets, imports, matches, history, reports }, adminPin);
 
   const hasWeb = opts.webDistDir !== undefined && existsSync(join(opts.webDistDir, 'index.html'));
   if (hasWeb && opts.webDistDir) {
@@ -126,6 +134,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     io.engine.close();
   });
   fastify.addHook('onClose', async () => {
+    await pdf.close();
     db.$client.close();
   });
 

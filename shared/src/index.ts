@@ -17,3 +17,4 @@ export * from './api/queue-order.js';
 export * from './import/csv.js';
 export * from './import/player-import.js';
 export * from './bracket/bracket.js';
+export * from './history/history.js';

@@ -9,8 +9,10 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AdminService } from '../services/admin-service.js';
 import type { BracketService } from '../services/bracket-service.js';
+import type { HistoryService } from '../services/history-service.js';
 import type { ImportService } from '../services/import-service.js';
 import type { MatchService } from '../services/match-service.js';
+import type { ReportService } from '../services/report-service.js';
 import { HttpError, parse } from './errors.js';
 
 export const PIN_HEADER = 'x-admin-pin';
@@ -35,6 +37,8 @@ export interface AdminServices {
   brackets: BracketService;
   imports: ImportService;
   matches: MatchService;
+  history: HistoryService;
+  reports: ReportService;
 }
 
 /** Match-service results are Acks; turn failures into HTTP errors. */
@@ -49,7 +53,7 @@ function unwrap(res: Ack) {
 
 export function registerAdminRoutes(
   app: FastifyInstance,
-  { admin, brackets, imports, matches }: AdminServices,
+  { admin, brackets, imports, matches, history, reports }: AdminServices,
   adminPin: string | null,
 ): void {
   app.addHook('preHandler', async (req) => {
@@ -122,5 +126,24 @@ export function registerAdminRoutes(
   app.delete('/api/divisions/:id/bracket', async (req) => {
     brackets.deleteBracket(idOf(req));
     return ok(null);
+  });
+
+  app.get('/api/history', async () => ok(history.tournamentHistory()));
+  app.get('/api/players/:id/history', async (req) => ok(history.playerHistory(idOf(req))));
+  app.get('/api/matches/:id/log', async (req) => ok(history.matchLog(idOf(req))));
+
+  // Printable report (also the fallback when no browser is available for PDFs).
+  app.get('/api/divisions/:id/report', async (req, reply) =>
+    reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-cache')
+      .send(reports.html(idOf(req))),
+  );
+  app.get('/api/divisions/:id/report.pdf', async (req, reply) => {
+    const { filename, pdf } = await reports.pdfFile(idOf(req));
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`)
+      .send(pdf);
   });
 }

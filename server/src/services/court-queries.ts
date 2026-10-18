@@ -66,6 +66,7 @@ export function selectMatches(db: Executor, where: SQL | undefined): AdminMatchD
       queuePosition: matches.queuePosition,
       winnerSide: matches.winnerSide,
       resultType: matches.resultType,
+      completedAt: matches.completedAt,
       redEntryId: matches.redEntryId,
       redName: redPlayer.name,
       redDojo: redPlayer.dojo,
@@ -103,6 +104,7 @@ export function selectMatches(db: Executor, where: SQL | undefined): AdminMatchD
       queuePosition: r.queuePosition,
       winnerSide: r.winnerSide,
       resultType: r.resultType,
+      completedAt: r.completedAt,
       red:
         r.redEntryId !== null && r.redName !== null
           ? { entryId: r.redEntryId, name: r.redName, dojo: r.redDojo ?? '' }

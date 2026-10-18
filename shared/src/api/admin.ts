@@ -174,6 +174,7 @@ export interface AdminMatchDto extends MatchSummary {
   queuePosition: number | null;
   winnerSide: Side | null;
   resultType: ResultType | null;
+  completedAt: number | null;
 }
 
 export interface CourtBoardDto {

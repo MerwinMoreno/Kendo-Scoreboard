@@ -1,0 +1,162 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type {
+  BracketDto,
+  DivisionDto,
+  EntryDto,
+  MatchHistoryDto,
+  MatchLogDto,
+  PlayerDto,
+  PlayerHistoryDto,
+  Side,
+  TournamentDto,
+} from '@kendo/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createApp, type App } from '../app.js';
+import { findBrowser } from '../pdf/pdf-renderer.js';
+
+let dir: string;
+let app: App;
+let cmd = 0;
+const cmdId = () => `history-test-${++cmd}`;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'kendo-history-'));
+  app = await createApp({ dbPath: join(dir, 'h.db') });
+});
+
+afterEach(async () => {
+  await app.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function ok<T>(method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown): Promise<T> {
+  const r = await app.fastify.inject({
+    method,
+    url,
+    ...(payload !== undefined ? { payload: payload as object } : {}),
+  });
+  const body = r.json() as { ok: boolean; data: T; error?: { message: string } };
+  if (!body.ok) throw new Error(`${url}: ${body.error?.message}`);
+  return body.data;
+}
+
+/** A 4-player bracket with the first semi-final played (red wins on two men). */
+async function playedBracket() {
+  const t = await ok<TournamentDto>('POST', '/api/tournament', { name: 'Metro Ken Cup' });
+  await ok('POST', '/api/players/import/commit', {
+    csv: 'name,dojo,division\nAna,Metro Ken,Open\nBen,Metro Ken,Open\nCarl,Metro Ken,Open\nDina,Metro Ken,Open',
+  });
+  const div = (await ok<DivisionDto[]>('GET', '/api/divisions'))[0]!;
+  const entries = await ok<EntryDto[]>('GET', `/api/divisions/${div.id}/entries`);
+  await ok('PUT', `/api/divisions/${div.id}/seeds`, {
+    seeds: entries.map((e, i) => ({ entryId: e.id, seed: i + 1 })),
+  });
+  const b = await ok<BracketDto>('POST', `/api/divisions/${div.id}/bracket`, { mode: 'manual' });
+  const sf = b.rounds[0]!.matches[0]!; // Ana (1) v Dina (4)
+  const court = t.courts[0]!.id;
+  await ok('POST', `/api/matches/${sf.id}/court`, { courtId: court });
+  const run = (c: Parameters<App['matches']['execute']>[1]) => {
+    const res = app.matches.execute(court, c);
+    if (!res.ok) throw new Error(res.error.message);
+  };
+  app.matches.loadMatch(court, sf.id, cmdId());
+  const score = (side: Side) =>
+    run({ type: 'score', side, technique: 'men', matchId: sf.id, clientCmdId: cmdId() });
+  score('red');
+  run({ type: 'hansoku', side: 'white', matchId: sf.id, clientCmdId: cmdId() });
+  run({ type: 'undo', matchId: sf.id, clientCmdId: cmdId() });
+  score('red');
+  run({ type: 'completeMatch', matchId: sf.id, clientCmdId: cmdId() });
+  return { div, sf };
+}
+
+describe('history', () => {
+  it('lists matches with scores and statuses, without byes', async () => {
+    await playedBracket();
+    const list = await ok<MatchHistoryDto[]>('GET', '/api/history');
+    expect(list.map((m) => [m.matchNumber, m.roundLabel, m.status])).toEqual([
+      [1, 'Semi-final', 'completed'],
+      [2, 'Semi-final', 'scheduled'],
+      [3, 'Final', 'scheduled'],
+    ]);
+    expect(list[0]).toMatchObject({
+      winnerSide: 'red',
+      resultType: 'points',
+      score: { red: ['M', 'M'], white: [] },
+    });
+    expect(list[0]!.completedAt).toEqual(expect.any(Number));
+    expect(list[1]!.score).toBeNull();
+  });
+
+  it("shows a player's matches from their side, with wins and losses", async () => {
+    await playedBracket();
+    const players = await ok<PlayerDto[]>('GET', '/api/players');
+    const ana = await ok<PlayerHistoryDto>(
+      'GET',
+      `/api/players/${players.find((p) => p.name === 'Ana')!.id}/history`,
+    );
+    expect(ana).toMatchObject({ wins: 1, losses: 0 });
+    expect(ana.matches.map((m) => [m.roundLabel, m.side, m.opponent?.name ?? null, m.won])).toEqual(
+      [
+        ['Semi-final', 'red', 'Dina', true],
+        ['Final', 'red', null, null],
+      ],
+    );
+    const dina = await ok<PlayerHistoryDto>(
+      'GET',
+      `/api/players/${players.find((p) => p.name === 'Dina')!.id}/history`,
+    );
+    expect(dina).toMatchObject({ wins: 0, losses: 1 });
+    expect(dina.matches[0]).toMatchObject({ side: 'white', won: false });
+  });
+
+  it('gives a readable event log for a match, including undone actions', async () => {
+    const { sf } = await playedBracket();
+    const log = await ok<MatchLogDto>('GET', `/api/matches/${sf.id}/log`);
+    expect(log.events.map((e) => [e.text, e.undone])).toEqual([
+      ['Match loaded on court 1 (5:00, first to 2)', false],
+      ['Red (Ana) scored men', false],
+      ['Hansoku to White (Dina)', true],
+      ['Undo: hansoku to White (Dina)', false],
+      ['Red (Ana) scored men', false],
+      ['Match finished: Red (Ana) wins (Points)', false],
+    ]);
+  });
+});
+
+describe('division report', () => {
+  it('serves a printable HTML report', async () => {
+    const { div } = await playedBracket();
+    const r = await app.fastify.inject({ url: `/api/divisions/${div.id}/report` });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toContain('text/html');
+    expect(r.body).toContain('Metro Ken Cup');
+    expect(r.body).toContain('M M – ·');
+  });
+
+  it('explains when no browser is available for PDFs', async () => {
+    await app.close();
+    app = await createApp({ dbPath: join(dir, 'h.db'), browserPath: null });
+    const { div } = await playedBracket();
+    const r = await app.fastify.inject({ url: `/api/divisions/${div.id}/report.pdf` });
+    expect(r.statusCode).toBe(503);
+    expect(r.json()).toMatchObject({ error: { code: 'PDF_UNAVAILABLE' } });
+  });
+
+  const browser = findBrowser();
+  it.skipIf(!browser)(
+    'renders a real PDF with the installed browser',
+    async () => {
+      const { div } = await playedBracket();
+      const r = await app.fastify.inject({ url: `/api/divisions/${div.id}/report.pdf` });
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['content-type']).toBe('application/pdf');
+      expect(r.headers['content-disposition']).toContain('Metro%20Ken%20Cup%20-%20Open.pdf');
+      expect(r.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(r.rawPayload.length).toBeGreaterThan(5_000);
+    },
+    60_000,
+  );
+});

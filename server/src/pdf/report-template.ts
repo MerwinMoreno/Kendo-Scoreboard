@@ -1,0 +1,217 @@
+import {
+  RESULT_LABELS,
+  formatClock,
+  formatScore,
+  type BracketDto,
+  type CompetitorInfo,
+  type MatchHistoryDto,
+  type RulesConfig,
+} from '@kendo/shared';
+
+export interface DivisionReport {
+  tournamentName: string;
+  divisionName: string;
+  rules: RulesConfig;
+  bracket: BracketDto | null;
+  /** Every real match in the division (bracket and stand-alone), no byes. */
+  matches: MatchHistoryDto[];
+  generatedAt: Date;
+}
+
+export interface Standings {
+  first: CompetitorInfo | null;
+  second: CompetitorInfo | null;
+  /** Kendo usually awards two bronzes: both semi-final losers. */
+  third: CompetitorInfo[];
+}
+
+const loser = (m: MatchHistoryDto) =>
+  m.status === 'completed' && m.winnerSide ? (m.winnerSide === 'red' ? m.white : m.red) : null;
+const winner = (m: MatchHistoryDto) =>
+  m.status === 'completed' && m.winnerSide ? m[m.winnerSide] : null;
+
+/** Medal positions from a finished (or partly finished) bracket. */
+export function bracketStandings(
+  bracket: BracketDto,
+  matches: MatchHistoryDto[],
+): Standings | null {
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  const finalRound = bracket.rounds.at(-1);
+  const final = finalRound?.matches[0] ? byId.get(finalRound.matches[0].id) : undefined;
+  if (!final || final.status !== 'completed') return null;
+  const semis = bracket.rounds.length >= 2 ? (bracket.rounds.at(-2)?.matches ?? []) : [];
+  return {
+    first: winner(final),
+    second: loser(final),
+    third: semis
+      .map((s) => byId.get(s.id))
+      .filter((s): s is MatchHistoryDto => s !== undefined)
+      .map(loser)
+      .filter((c): c is CompetitorInfo => c !== null),
+  };
+}
+
+const esc = (s: string | null | undefined) =>
+  (s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
+  );
+
+/** Page size in mm that fits the bracket: A4/A3 landscape, A3 portrait, or taller. */
+export function pageSize(bracket: BracketDto | null): { width: number; height: number } {
+  const rows = bracket?.rounds[0]?.matches.length ?? 0;
+  const needed = 50 + rows * 13;
+  if (needed <= 190) return { width: 297, height: 210 };
+  if (needed <= 277) return { width: 420, height: 297 };
+  if (needed <= 400) return { width: 297, height: 420 };
+  return { width: 297, height: Math.ceil(needed + 20) };
+}
+
+function rulesLine(r: RulesConfig): string {
+  const encho = !r.enchoEnabled
+    ? 'no encho'
+    : r.enchoTimeMs === null
+      ? 'encho: sudden death'
+      : `encho ${formatClock(r.enchoTimeMs)}`;
+  return `${formatClock(r.matchTimeMs)} · first to ${r.pointsToWin} · ${encho}`;
+}
+
+function name(c: CompetitorInfo | null, fallback: string): string {
+  if (!c) return `<span class="muted">${esc(fallback)}</span>`;
+  return `${esc(c.name)}${c.dojo ? ` <span class="dojo">${esc(c.dojo)}</span>` : ''}`;
+}
+
+function bracketHtml(bracket: BracketDto, byId: Map<number, MatchHistoryDto>): string {
+  const rows = bracket.rounds[0]?.matches.length ?? 1;
+  const headers = bracket.rounds
+    .map(
+      (r, col) =>
+        `<div class="round" style="grid-column:${col + 1};grid-row:1">${esc(r.label)}</div>`,
+    )
+    .join('');
+  const cells = bracket.rounds
+    .flatMap((r, col) => {
+      const span = 2 ** col;
+      return r.matches.map((m) => {
+        const full = byId.get(m.id);
+        const bye = m.resultType === 'bye';
+        const line = (side: 'red' | 'white') => {
+          const won = m.status === 'completed' && m.winnerSide === side && !bye;
+          return `<div class="line ${side}${won ? ' won' : ''}">${name(m[side], bye ? 'bye' : '')}</div>`;
+        };
+        const meta = bye
+          ? 'bye'
+          : [m.matchNumber !== null ? `#${m.matchNumber}` : '', full ? formatScore(full.score) : '']
+              .filter(Boolean)
+              .join(' · ');
+        return `<div class="cell" style="grid-column:${col + 1};grid-row:${2 + (m.slot ?? 0) * span} / span ${span}">
+          <div class="match${bye ? ' bye' : ''}"><div class="meta">${esc(meta)}</div>${line('red')}${line('white')}</div>
+        </div>`;
+      });
+    })
+    .join('');
+  return `<section class="bracket" style="grid-template-columns:repeat(${bracket.rounds.length},1fr);grid-template-rows:auto repeat(${rows},1fr)">${headers}${cells}</section>`;
+}
+
+function resultsTable(matches: MatchHistoryDto[]): string {
+  if (matches.length === 0) return '<p class="muted">No matches yet.</p>';
+  const rows = matches
+    .map((m) => {
+      const w = m.status === 'completed' && m.winnerSide ? m[m.winnerSide] : null;
+      const status =
+        m.status === 'completed' && m.resultType
+          ? esc(RESULT_LABELS[m.resultType])
+          : m.status === 'in_progress'
+            ? 'In progress'
+            : 'Not played';
+      return `<tr>
+        <td class="num">${m.matchNumber ?? ''}</td>
+        <td>${esc(m.roundLabel ?? '')}</td>
+        <td><span class="dot red"></span>${name(m.red, 'TBD')}</td>
+        <td><span class="dot white"></span>${name(m.white, 'TBD')}</td>
+        <td class="win">${w ? esc(w.name) : ''}</td>
+        <td>${status}</td>
+        <td class="score">${esc(formatScore(m.score))}</td>
+      </tr>`;
+    })
+    .join('');
+  return `<table class="results">
+    <thead><tr><th>No.</th><th>Round</th><th>Red</th><th>White</th><th>Winner</th><th>Result</th><th>Score (red – white)</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+function standingsHtml(s: Standings): string {
+  const item = (place: string, c: CompetitorInfo | null) =>
+    c ? `<div class="place"><span class="medal">${place}</span>${name(c, '')}</div>` : '';
+  return `<section class="standings">
+    ${item('1st', s.first)}${item('2nd', s.second)}${s.third.map((c) => item('3rd', c)).join('')}
+  </section>`;
+}
+
+/** Self-contained printable HTML for one division: standings, bracket, and all results. */
+export function renderDivisionReport(r: DivisionReport): string {
+  const size = pageSize(r.bracket);
+  const byId = new Map(r.matches.map((m) => [m.id, m]));
+  const standings = r.bracket ? bracketStandings(r.bracket, r.matches) : null;
+  const generated = r.generatedAt.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(r.tournamentName)} – ${esc(r.divisionName)}</title>
+<style>
+  @page { size: ${size.width}mm ${size.height}mm; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 10pt/1.3 "Segoe UI", system-ui, Roboto, "Noto Sans", "Noto Sans JP", sans-serif; color: #111; background: #fff; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111; padding-bottom: 3mm; margin-bottom: 4mm; }
+  h1 { font-size: 20pt; margin: 0; }
+  .tournament { font-size: 10pt; text-transform: uppercase; letter-spacing: .08em; color: #555; }
+  .meta-line { color: #555; font-size: 9pt; text-align: right; }
+  .muted { color: #888; }
+  .dojo { color: #666; font-size: .85em; }
+  .standings { display: flex; flex-wrap: wrap; gap: 3mm 8mm; margin-bottom: 5mm; }
+  .place { font-size: 11pt; }
+  .medal { display: inline-block; min-width: 9mm; font-weight: 700; }
+  .bracket { display: grid; column-gap: 6mm; min-height: ${Math.max(60, size.height - 70)}mm; }
+  .round { font-weight: 700; font-size: 9pt; text-transform: uppercase; letter-spacing: .05em; color: #444; padding-bottom: 2mm; }
+  .cell { display: flex; align-items: center; padding: .6mm 0; }
+  .match { width: 100%; border: .3mm solid #999; border-radius: 1.5mm; overflow: hidden; break-inside: avoid; }
+  .match.bye { border-style: dashed; color: #888; }
+  .match .meta { font-size: 7.5pt; color: #666; padding: .4mm 1.5mm; border-bottom: .2mm solid #ddd; min-height: 4mm; }
+  .line { padding: .6mm 1.5mm .6mm 2.5mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 1.2mm solid transparent; }
+  .line.red { border-left-color: #c8102e; }
+  .line.white { border-left-color: #bbb; }
+  .line.won { font-weight: 700; }
+  .results-page { break-before: page; }
+  h2 { font-size: 13pt; margin: 0 0 3mm; }
+  table.results { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  .results th { text-align: left; border-bottom: .4mm solid #111; padding: 1mm 1.5mm; }
+  .results td { border-bottom: .2mm solid #ddd; padding: 1mm 1.5mm; vertical-align: top; }
+  .results tr { break-inside: avoid; }
+  .num { font-variant-numeric: tabular-nums; }
+  .win { font-weight: 700; }
+  .score { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 2.2mm; height: 2.2mm; border-radius: 50%; margin-right: 1.5mm; vertical-align: middle; border: .2mm solid #999; }
+  .dot.red { background: #c8102e; border-color: #c8102e; }
+  .dot.white { background: #fff; }
+  @media screen { body { padding: 10mm; max-width: ${size.width}mm; margin: 0 auto; } }
+</style></head>
+<body>
+  <header>
+    <div><div class="tournament">${esc(r.tournamentName)}</div><h1>${esc(r.divisionName)}</h1></div>
+    <div class="meta-line">${esc(rulesLine(r.rules))}<br>Generated ${esc(generated)}</div>
+  </header>
+  ${standings ? standingsHtml(standings) : ''}
+  ${r.bracket ? bracketHtml(r.bracket, byId) : ''}
+  <section class="${r.bracket ? 'results-page' : ''}">
+    <h2>Results</h2>
+    ${resultsTable(r.matches)}
+  </section>
+</body></html>`;
+}
