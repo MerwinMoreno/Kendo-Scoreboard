@@ -141,7 +141,7 @@ function Admin() {
             courts={t.courts}
           />
         ) : tab === 'history' ? (
-          <HistoryTab divisions={data.divisions} version={version} />
+          <HistoryTab divisions={data.divisions} version={version} tournamentName={t.name} />
         ) : tab === 'players' ? (
           <PlayersTab players={data.players} version={version} />
         ) : tab === 'divisions' ? (

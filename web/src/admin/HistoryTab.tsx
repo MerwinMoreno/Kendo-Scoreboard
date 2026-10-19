@@ -1,8 +1,9 @@
-import { formatScore, type DivisionDto, type MatchHistoryDto } from '@kendo/shared';
+import { formatScore, historyCsv, type DivisionDto, type MatchHistoryDto } from '@kendo/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
+import { downloadText, safeFileName } from './download.js';
 import { MatchLogDialog, PlayerHistoryDialog, resultText, timeOfDay } from './HistoryDialogs.js';
-import { Card, Empty, ErrorText, inputBaseClass, useAction } from './ui.js';
+import { Button, Card, Empty, ErrorText, inputBaseClass, useAction } from './ui.js';
 
 type StatusFilter = 'all' | 'completed' | 'in_progress' | 'waiting';
 
@@ -11,11 +12,14 @@ export function HistoryTab({
   divisions,
   version,
   tournamentId,
+  tournamentName,
 }: {
   divisions: DivisionDto[];
   version: number;
   /** A past tournament to show; omitted means the current one. */
   tournamentId?: number;
+  /** Used to name the exported file. */
+  tournamentName?: string;
 }) {
   const [matches, setMatches] = useState<MatchHistoryDto[]>([]);
   const [divisionId, setDivisionId] = useState('');
@@ -79,6 +83,20 @@ export function HistoryTab({
       title={`Match history (${shown.length})`}
       actions={
         <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            tone="primary"
+            disabled={shown.length === 0}
+            title="Download the matches shown below as a spreadsheet (CSV)"
+            onClick={() =>
+              downloadText(
+                `${safeFileName(tournamentName ?? 'Kendo')} - match history.csv`,
+                historyCsv(shown),
+              )
+            }
+          >
+            Export CSV
+          </Button>
           <select
             className={`${inputBaseClass} min-h-9 text-sm`}
             aria-label="Filter by division"
