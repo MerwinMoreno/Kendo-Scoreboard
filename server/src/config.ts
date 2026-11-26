@@ -31,9 +31,35 @@ export function loadConfig(argv = process.argv, env = process.env): ServerConfig
   };
 }
 
+/**
+ * Network cards that exist only inside this computer (VirtualBox, VMware, Hyper-V/WSL,
+ * Docker). Their addresses look real but no phone or tablet can ever reach them, so
+ * listing them sends staff to a dead address.
+ */
+const VIRTUAL_MAC_PREFIXES = [
+  '0a:00:27', // VirtualBox host-only
+  '08:00:27', // VirtualBox
+  '00:50:56', // VMware
+  '00:0c:29', // VMware
+  '00:05:69', // VMware
+  '00:1c:14', // VMware
+  '00:15:5d', // Hyper-V, WSL
+  '02:42:', // Docker
+];
+const VIRTUAL_NAME = /virtualbox|vmware|vethernet|hyper-v|wsl|docker|vboxnet|virbr|^br-/i;
+
 /** IPv4 addresses other devices on the LAN can use to reach this host. */
-export function lanAddresses(): string[] {
-  return Object.values(networkInterfaces()).flatMap((list) =>
-    (list ?? []).filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address),
+export function lanAddresses(
+  interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+): string[] {
+  return Object.entries(interfaces).flatMap(([name, list]) =>
+    (list ?? [])
+      .filter((i) => i.family === 'IPv4' && !i.internal)
+      .filter(
+        (i) =>
+          !VIRTUAL_NAME.test(name) &&
+          !VIRTUAL_MAC_PREFIXES.some((p) => i.mac.toLowerCase().startsWith(p)),
+      )
+      .map((i) => i.address),
   );
 }

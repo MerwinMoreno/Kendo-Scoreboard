@@ -32,18 +32,30 @@ try {
   throw e;
 }
 
-const hosts = config.host === '0.0.0.0' ? ['localhost', ...lanAddresses()] : [config.host];
+const lan = config.host === '0.0.0.0' ? lanAddresses() : [config.host];
 const lines = [
   '',
-  'Kendo Scoreboard is running. Open on any device on this network:',
-  ...hosts.flatMap((h) => {
-    const base = `http://${h}:${config.port}`;
-    return [
-      `  ${base}/admin`,
-      `  ${base}/court/1/operator   (courts 1-4)`,
-      `  ${base}/court/1/display`,
-    ];
-  }),
+  'Kendo Scoreboard is running.',
+  '',
+  `On this laptop:  http://localhost:${config.port}`,
+  '',
+  ...(lan.length > 0
+    ? [
+        'On phones, tablets and displays (same Wi-Fi or network):',
+        ...lan.flatMap((h) => {
+          const base = `http://${h}:${config.port}`;
+          return [
+            `  Admin:     ${base}`,
+            `  Operator:  ${base}/court/1/operator   (Court A = 1, Court B = 2, ...)`,
+            `  Display:   ${base}/court/1/display`,
+          ];
+        }),
+      ]
+    : [
+        'No network found: connect this laptop to Wi-Fi or a router so other devices can',
+        'reach it, then restart the server to see their addresses.',
+      ]),
+  '',
   `Database: ${config.dbPath}`,
   config.adminPin
     ? 'Admin PIN: required (set by ADMIN_PIN)'
