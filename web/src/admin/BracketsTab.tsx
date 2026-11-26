@@ -99,7 +99,7 @@ function DivisionBracket({
     : null;
 
   return (
-    <div className="grid gap-4 2xl:grid-cols-[minmax(20rem,28rem)_1fr]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(18rem,24rem)_1fr]">
       <EntrantsCard
         division={division}
         entries={entries}
