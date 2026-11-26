@@ -12,7 +12,18 @@ import { BracketView } from './BracketsTab.js';
 import { MatchLogDialog, PlayerHistoryDialog } from './HistoryDialogs.js';
 import { HistoryTab } from './HistoryTab.js';
 import { ReportButtons } from './ReportButtons.js';
-import { Button, Card, Empty, ErrorText, Field, inputClass, Modal, useAction } from './ui.js';
+import {
+  Badge,
+  Button,
+  Card,
+  Empty,
+  ErrorText,
+  Field,
+  inputClass,
+  LinkButton,
+  Modal,
+  useAction,
+} from './ui.js';
 
 const dateOf = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -24,51 +35,123 @@ export function ArchiveTab({ version, openId }: { version: number; openId: numbe
 
 function TournamentList({ version }: { version: number }) {
   const [list, setList] = useState<TournamentSummaryDto[] | null>(null);
+  const [deleting, setDeleting] = useState<TournamentSummaryDto | null>(null);
   const load = useAction();
   const run = load.run;
+  const refresh = () =>
+    run(async () => setList(await api<TournamentSummaryDto[]>('GET', '/api/tournaments')));
   useEffect(() => {
     void run(async () => setList(await api<TournamentSummaryDto[]>('GET', '/api/tournaments')));
   }, [version, run]);
 
   return (
-    <Card title="Tournament archive">
-      <p className="mb-3 text-sm text-neutral-400">
-        Every tournament run on this laptop. Starting a new tournament (Setup tab) keeps the old one
-        here with all its results, brackets and match logs.
-      </p>
+    <Card
+      title="All tournaments"
+      subtitle="Starting a new tournament (Setup) keeps the old one here with all its results, brackets and match logs."
+    >
       <ErrorText error={load.error} />
       {list && list.length === 0 && <Empty>No tournaments yet.</Empty>}
       <ul className="flex flex-col gap-2">
         {list?.map((t) => (
-          <li key={t.id}>
-            <a
-              href={t.current ? '#courts' : `#archive/${t.id}`}
-              className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border border-neutral-800 bg-neutral-900 p-4 hover:border-neutral-600"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-lg font-semibold">
-                  <span className="truncate">{t.name}</span>
-                  {t.current && (
-                    <span className="rounded-full bg-emerald-700/50 px-2 py-0.5 text-xs text-emerald-100">
-                      Current
-                    </span>
-                  )}
-                </p>
-                <p className="text-sm text-neutral-400">{dateOf(t.createdAt)}</p>
-              </div>
-              <p className="text-sm text-neutral-300">
-                {t.playerCount} players · {t.divisionCount} division
+          <li
+            key={t.id}
+            className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl bg-neutral-950/60 p-4 ring-1 ring-neutral-800"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 text-lg font-semibold">
+                <span className="truncate">{t.name}</span>
+                {t.current && <Badge tone="green">Current</Badge>}
+              </p>
+              <p className="text-sm text-neutral-400">
+                {dateOf(t.createdAt)} · {t.playerCount} players · {t.divisionCount} division
                 {t.divisionCount === 1 ? '' : 's'} · {t.completedCount}/{t.matchCount} matches
                 played
               </p>
-              <span className="text-sm font-semibold text-emerald-400">
-                {t.current ? 'Open admin →' : 'View results →'}
-              </span>
-            </a>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <LinkButton
+                href={t.current ? '#courts' : `#archive/${t.id}`}
+                tone={t.current ? 'primary' : 'secondary'}
+              >
+                {t.current ? 'Open admin' : 'View results'}
+              </LinkButton>
+              {t.current ? (
+                <span
+                  className="self-center text-xs text-neutral-500"
+                  title="Start or reopen another tournament before deleting this one"
+                >
+                  In use, can't delete
+                </span>
+              ) : (
+                <Button size="sm" tone="danger" onClick={() => setDeleting(t)}>
+                  Delete
+                </Button>
+              )}
+            </div>
           </li>
         ))}
       </ul>
+      {deleting && (
+        <DeleteTournamentDialog
+          tournament={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            void refresh();
+          }}
+        />
+      )}
     </Card>
+  );
+}
+
+/** Permanently delete a past tournament after typing its name. */
+function DeleteTournamentDialog({
+  tournament,
+  onClose,
+  onDeleted,
+}: {
+  tournament: { id: number; name: string };
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [typed, setTyped] = useState('');
+  const act = useAction();
+  return (
+    <Modal title="Delete tournament" onClose={onClose}>
+      <p>
+        This permanently deletes <strong>{tournament.name}</strong>: its players, divisions,
+        brackets, results and match logs. It cannot be undone.
+      </p>
+      <p className="text-sm text-neutral-400">
+        Tip: download the PDFs and the CSV first if you want to keep the results.
+      </p>
+      <Field label={`Type the tournament name to confirm: ${tournament.name}`}>
+        <input
+          className={inputClass}
+          value={typed}
+          autoFocus
+          onChange={(e) => setTyped(e.target.value)}
+        />
+      </Field>
+      <ErrorText error={act.error} />
+      <div className="flex gap-2">
+        <Button
+          tone="danger"
+          disabled={act.pending || typed.trim() !== tournament.name.trim()}
+          onClick={async () => {
+            if (await act.run(() => api('DELETE', `/api/tournaments/${tournament.id}`))) {
+              onDeleted();
+            }
+          }}
+        >
+          Delete permanently
+        </Button>
+        <Button tone="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Modal>
   );
 }
 
@@ -279,7 +362,6 @@ function ArchivedPlayers({ players }: { players: PlayerDto[] }) {
 /** Reopen a past tournament as the current one, or delete it for good. */
 function ArchiveActions({ tournament }: { tournament: TournamentDto }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [typed, setTyped] = useState('');
   const act = useAction();
 
   return (
@@ -312,40 +394,13 @@ function ArchiveActions({ tournament }: { tournament: TournamentDto }) {
       </div>
       <ErrorText error={act.error} />
       {confirmingDelete && (
-        <Modal title="Delete tournament" onClose={() => setConfirmingDelete(false)}>
-          <p>
-            This permanently deletes <strong>{tournament.name}</strong>: its players, divisions,
-            brackets, results and match logs. It cannot be undone.
-          </p>
-          <p className="text-sm text-neutral-400">
-            Tip: download the PDFs and the CSV first if you want to keep the results.
-          </p>
-          <Field label={`Type the tournament name to confirm: ${tournament.name}`}>
-            <input
-              className={inputClass}
-              value={typed}
-              autoFocus
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </Field>
-          <ErrorText error={act.error} />
-          <div className="flex gap-2">
-            <Button
-              tone="danger"
-              disabled={act.pending || typed.trim() !== tournament.name.trim()}
-              onClick={async () => {
-                if (await act.run(() => api('DELETE', `/api/tournaments/${tournament.id}`))) {
-                  window.location.hash = '#archive';
-                }
-              }}
-            >
-              Delete permanently
-            </Button>
-            <Button tone="ghost" onClick={() => setConfirmingDelete(false)}>
-              Cancel
-            </Button>
-          </div>
-        </Modal>
+        <DeleteTournamentDialog
+          tournament={tournament}
+          onClose={() => setConfirmingDelete(false)}
+          onDeleted={() => {
+            window.location.hash = '#archive';
+          }}
+        />
       )}
     </Card>
   );
