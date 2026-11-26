@@ -47,34 +47,21 @@ function LiveMatch({ courtNumber, view }: { courtNumber: number; view: View }) {
         <SidePanel side={view.red} />
         <SidePanel side={view.white} />
       </div>
-      <footer className="flex h-[30vh] flex-col items-center justify-center bg-neutral-950">
-        {view.outcomeText && view.progress === 'decided' && (
-          <span className="truncate text-[min(3.5vw,6vh)] leading-tight font-black text-amber-400">
-            {view.outcomeText}
-          </span>
-        )}
-        <div className="flex items-center gap-[3vw]">
+      {/* No clock here on purpose: players must not see the time. The operator tablet has it. */}
+      {(view.phase === 'encho' || (view.outcomeText && view.progress === 'decided')) && (
+        <footer className="flex h-[16vh] items-center justify-center gap-[3vw] bg-neutral-950">
           {view.phase === 'encho' && (
             <span className="rounded-[1vw] bg-amber-400 px-[2vw] py-[0.5vh] text-[min(5vw,9vh)] leading-none font-black text-black">
               ENCHO
             </span>
           )}
-          <span
-            className={`font-clock tabular leading-none font-bold ${
-              view.progress === 'decided' ? 'text-[16vh]' : 'text-[22vh]'
-            } ${
-              view.timeExpired
-                ? 'text-red-500'
-                : view.timerRunning
-                  ? 'text-white'
-                  : 'text-neutral-300'
-            }`}
-          >
-            {view.timerMode === 'up' ? '+' : ''}
-            {view.timerText}
-          </span>
-        </div>
-      </footer>
+          {view.outcomeText && view.progress === 'decided' && (
+            <span className="truncate text-[min(3.5vw,6vh)] leading-tight font-black text-amber-400">
+              {view.outcomeText}
+            </span>
+          )}
+        </footer>
+      )}
     </>
   );
 }
