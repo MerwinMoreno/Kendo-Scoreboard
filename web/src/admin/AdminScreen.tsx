@@ -282,11 +282,8 @@ function Admin() {
 function Brand({ name }: { name: string | null }) {
   return (
     <a href="#courts" className="flex items-center gap-3 px-5 pt-5 pb-4">
-      {/* Red and white halves: aka and shiro */}
-      <span className="flex size-10 shrink-0 overflow-hidden rounded-xl ring-1 ring-neutral-700">
-        <span className="w-1/2 bg-aka" />
-        <span className="w-1/2 bg-shiro" />
-      </span>
+      <img src="/logo-white.png" alt="" className="size-11 shrink-0 object-contain" />
+
       <span className="min-w-0">
         <span className="block text-xs font-medium tracking-wide text-neutral-400">
           Kendo Scoreboard
