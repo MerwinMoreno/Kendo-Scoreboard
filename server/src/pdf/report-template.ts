@@ -1,6 +1,7 @@
 import {
   RESULT_LABELS,
   formatClock,
+  formatTeamTally,
   scoreMarks,
   type BracketDto,
   type CompetitorInfo,
@@ -134,8 +135,7 @@ export function scoreHtml(score: ScoreSummary | null): string {
 
 /** Team tally as text: "3–1 wins · 5–2 ippon". */
 function tallyHtml(t: TeamMatchSummary): string {
-  const { red, white } = t.tally;
-  return `${red.wins}–${white.wins} wins · ${red.ippon}–${white.ippon} ippon`;
+  return esc(formatTeamTally(t));
 }
 
 /** A match's score: the point marks, or for a team match its bout wins and ippon. */

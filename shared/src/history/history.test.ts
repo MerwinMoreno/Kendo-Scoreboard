@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MatchHarness } from '../reducer/test-harness.js';
-import { describeEvents, formatScore, scoreMarks, scoreSummary } from './history.js';
+import { DEFAULT_RULES } from '../domain/rules.js';
+import {
+  describeEvents,
+  formatScore,
+  formatTeamTally,
+  scoreMarks,
+  scoreSummary,
+  teamSummary,
+} from './history.js';
 
 const ctx = {
   red: { entryId: 1, playerId: 1, teamId: null, name: 'Kenji', dojo: 'Metro Ken' },
@@ -106,5 +114,44 @@ describe('describeEvents', () => {
       'White declared winner by forfeit: Injury',
       'Admin set result: Red wins (Appeal upheld)',
     ]);
+  });
+});
+
+describe('teamSummary', () => {
+  it('is null for individual matches', () => {
+    expect(teamSummary(new MatchHarness().state)).toBeNull();
+  });
+
+  it('lists every bout with its position, players, points and result', () => {
+    const h = new MatchHarness({}, false);
+    h.ok({
+      type: 'load',
+      rules: { ...DEFAULT_RULES, enchoEnabled: false },
+      courtId: 1,
+      format: 'team',
+      boutCount: 3,
+    });
+    // Senpo: white scores first, red wins 2-1.
+    h.ok({ type: 'score', side: 'white', technique: 'do' });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'kote' });
+    h.ok({ type: 'completeBout', draw: false });
+    // Chuken: 0-0 at time, no encho: hikiwake.
+    h.ok({ type: 'startTimer' });
+    h.advance(h.state.rules.matchTimeMs);
+    h.ok({ type: 'expireTimer' });
+    h.ok({ type: 'completeBout', draw: false });
+
+    const t = teamSummary(h.state);
+    expect(t?.bouts.map((b) => b.label)).toEqual(['Senpo', 'Chuken', 'Taisho']);
+    expect(t?.bouts[0]).toMatchObject({
+      score: { red: ['M', 'K'], white: ['D'], firstSide: 'white' },
+      winner: 'red',
+      finished: true,
+      endMark: '✓',
+    });
+    expect(t?.bouts[1]).toMatchObject({ winner: null, finished: true, endMark: '×' });
+    expect(t?.bouts[2]).toMatchObject({ winner: null, finished: false, endMark: null });
+    expect(t && formatTeamTally(t)).toBe('1–0 wins · 2–1 ippon');
   });
 });

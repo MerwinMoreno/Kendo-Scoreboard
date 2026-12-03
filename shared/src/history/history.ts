@@ -85,6 +85,18 @@ export function teamSummary(state: MatchState): TeamMatchSummary | null {
   };
 }
 
+/** A team side's result as text: "2 wins · 5 ippon". */
+export function formatTeamSide(team: TeamMatchSummary, side: Side): string {
+  const t = team.tally[side];
+  return `${t.wins} win${t.wins === 1 ? '' : 's'} · ${t.ippon} ippon`;
+}
+
+/** Red against white: "2–1 wins · 5–3 ippon". */
+export function formatTeamTally(team: TeamMatchSummary): string {
+  const { red, white } = team.tally;
+  return `${red.wins}–${white.wins} wins · ${red.ippon}–${white.ippon} ippon`;
+}
+
 export interface ScoreMark {
   symbol: string;
   /** The match's first point: drawn circled. */

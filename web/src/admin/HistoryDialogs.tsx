@@ -8,7 +8,7 @@ import {
 } from '@kendo/shared';
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
-import { ScoreMarks } from './ScoreMarks.js';
+import { MatchScore, TeamBouts } from './ScoreMarks.js';
 import { Empty, ErrorText, Modal, useAction } from './ui.js';
 
 export const timeOfDay = (ms: number) =>
@@ -63,10 +63,15 @@ export function MatchLogDialog({
             {resultText(m)}
             {m.score && (
               <span className="ml-2 text-neutral-300">
-                <ScoreMarks score={m.score} />
+                <MatchScore match={m} />
               </span>
             )}
           </p>
+        </div>
+      )}
+      {m?.team && (
+        <div className="rounded-lg border border-neutral-800 px-3 py-1">
+          <TeamBouts team={m.team} />
         </div>
       )}
       {data &&
@@ -142,7 +147,7 @@ export function PlayerHistoryDialog({
                         {m.score && (
                           <>
                             {' · '}
-                            <ScoreMarks score={m.score} />
+                            <MatchScore match={m} />
                           </>
                         )}
                       </span>

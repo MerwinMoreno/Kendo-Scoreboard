@@ -1,7 +1,7 @@
 import { courtLetter, historyCsv, type DivisionDto, type MatchHistoryDto } from '@kendo/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
-import { ScoreMarks } from './ScoreMarks.js';
+import { MatchScore } from './ScoreMarks.js';
 import { downloadText, safeFileName } from './download.js';
 import { MatchLogDialog, PlayerHistoryDialog, resultText, timeOfDay } from './HistoryDialogs.js';
 import { Button, Card, Empty, ErrorText, inputBaseClass, useAction } from './ui.js';
@@ -170,7 +170,7 @@ export function HistoryTab({
                   <td className="pr-2">{playerButton(m.white, false)}</td>
                   <td className="pr-2">{resultText(m)}</td>
                   <td className="pr-2">
-                    <ScoreMarks score={m.score} />
+                    <MatchScore match={m} />
                   </td>
                   <td className="pr-2">
                     {m.courtNumber !== null ? courtLetter(m.courtNumber) : '—'}

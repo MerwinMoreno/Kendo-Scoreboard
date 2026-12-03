@@ -97,3 +97,24 @@ describe('historyCsv', () => {
     expect(waiting?.slice(8, 12)).toEqual(['Waiting', '', '', '']);
   });
 });
+
+describe('historyCsv for team matches', () => {
+  it('writes bout wins and ippon instead of the last bout’s points', () => {
+    const csv = historyCsv([
+      {
+        ...base,
+        format: 'team',
+        team: {
+          bouts: [],
+          tally: { red: { wins: 2, ippon: 5 }, white: { wins: 1, ippon: 3 } },
+        },
+      },
+    ]);
+    const [header, row] = parseCsv(csv).filter((r) => r.length > 1);
+    const col = (name: string) => row?.[header?.indexOf(name) ?? -1];
+    expect(col('Red points')).toBe('2 wins · 5 ippon');
+    expect(col('White points')).toBe('1 win · 3 ippon');
+    expect(col('White hansoku')).toBe('');
+    expect(col('Encho')).toBe('');
+  });
+});
