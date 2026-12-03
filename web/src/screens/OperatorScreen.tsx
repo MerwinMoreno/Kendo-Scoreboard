@@ -407,33 +407,33 @@ function QueuePanel({
               </p>
             </div>
             {confirming === m.id ? (
-              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-                <span className="text-amber-300">Remove it from this court's queue?</span>
-                <SmallButton disabled={disabled} onClick={() => setConfirming(null)}>
+              <div className="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+                <span className="text-lg text-amber-300">Remove from this court?</span>
+                <QueueButton tone="neutral" disabled={disabled} onClick={() => setConfirming(null)}>
                   Keep
-                </SmallButton>
-                <button
-                  type="button"
+                </QueueButton>
+                <QueueButton
+                  tone="stop"
                   disabled={disabled}
                   onClick={async () => {
                     if (await onRemove(m.id)) setConfirming(null);
                   }}
-                  className="min-h-12 rounded-lg bg-red-700 px-3 text-lg font-semibold active:bg-red-600 disabled:opacity-40"
                 >
                   Remove
-                </button>
+                </QueueButton>
               </div>
             ) : (
-              <>
-                <SmallButton disabled={disabled} onClick={() => setConfirming(m.id)}>
-                  Remove…
-                </SmallButton>
+              // Remove… always sits in the right-hand column so the rows line up.
+              <div className="flex gap-3">
                 {i === 0 && (
-                  <BigButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
+                  <QueueButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
                     Load
-                  </BigButton>
+                  </QueueButton>
                 )}
-              </>
+                <QueueButton tone="neutral" disabled={disabled} onClick={() => setConfirming(m.id)}>
+                  Remove…
+                </QueueButton>
+              </div>
             )}
           </li>
         ))}
@@ -933,6 +933,30 @@ const TONES = {
   warn: 'bg-amber-400 text-black',
   neutral: 'bg-neutral-700 text-white',
 } as const;
+
+/** Fixed-size queue action, so Load, Remove, Keep line up whatever their label. */
+function QueueButton({
+  tone,
+  disabled,
+  onClick,
+  children,
+}: {
+  tone: keyof typeof TONES;
+  disabled?: boolean;
+  onClick: () => unknown;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => void onClick()}
+      className={`h-14 w-32 shrink-0 rounded-xl text-lg font-bold active:scale-[0.98] disabled:opacity-40 ${TONES[tone]}`}
+    >
+      {children}
+    </button>
+  );
+}
 
 function BigButton({
   tone,
