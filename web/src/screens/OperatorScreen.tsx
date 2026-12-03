@@ -306,7 +306,8 @@ function SideControls({
           <span
             key={p.seq}
             className={`flex size-12 items-center justify-center rounded-full border-4 text-2xl font-black ${
-              red ? 'border-white' : 'border-neutral-900'
+              // Only the match's first point is circled, as on the display.
+              !p.first ? 'border-transparent' : red ? 'border-white' : 'border-neutral-900'
             }`}
           >
             {p.symbol}
@@ -405,8 +406,21 @@ function sideLabel(view: MatchView, side: Side): { name: string; sub: string | n
 
 /** The team scoresheet in one compact strip: every position, its players and result. */
 function LineupStrip({ view, team }: { view: MatchView; team: TeamView }) {
-  const marks = (row: TeamView['rows'][number], side: Side) =>
-    row.points[side].map((p) => p.symbol).join('') + '▲'.repeat(row.hansoku[side]);
+  const marks = (row: TeamView['rows'][number], side: Side) => (
+    <>
+      {row.points[side].map((p) => (
+        <span
+          key={p.seq}
+          className={`inline-flex size-[1.5em] items-center justify-center rounded-full border ${
+            p.first ? 'border-current' : 'border-transparent'
+          }`}
+        >
+          {p.symbol}
+        </span>
+      ))}
+      {'▲'.repeat(row.hansoku[side])}
+    </>
+  );
   return (
     <section className="flex flex-col gap-2 rounded-2xl bg-neutral-900 p-2">
       <div className="flex flex-wrap items-center justify-between gap-x-2 px-1 text-lg font-bold">
