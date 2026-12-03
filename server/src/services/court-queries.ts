@@ -243,6 +243,7 @@ const toSummary = (m: AdminMatchDto): MatchSummary => ({
   status: m.status,
   red: m.red,
   white: m.white,
+  lineup: m.lineup,
 });
 
 export function matchSummary(db: Db, matchId: number): MatchSummary | null {

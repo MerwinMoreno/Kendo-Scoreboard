@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { LoadMatchCommand, OperatorCommand } from '../commands/commands.js';
-import type { MatchFormat, MatchStatus } from '../domain/types.js';
+import type { Lineup, MatchFormat, MatchStatus } from '../domain/types.js';
 import type { DecideErrorCode } from '../reducer/decide.js';
 import type { MatchState } from '../reducer/state.js';
 
@@ -36,6 +36,8 @@ export interface MatchSummary {
   status: MatchStatus;
   red: CompetitorInfo | null;
   white: CompetitorInfo | null;
+  /** Team matches: who fights each position, senpo first. */
+  lineup?: Lineup | null;
 }
 
 export interface CourtInfo {

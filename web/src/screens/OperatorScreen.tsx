@@ -3,7 +3,10 @@ import {
   TECHNIQUES,
   formatClock,
   matchView,
+  positionLabel,
   sideName,
+  teamPositions,
+  type Lineup,
   type Ack,
   type DeclarableResultType,
   type MatchSummary,
@@ -405,6 +408,7 @@ function QueuePanel({
                 <span className="text-neutral-500"> vs </span>
                 <span className="font-semibold">{m.white?.name ?? 'TBD'}</span>
               </p>
+              {m.lineup && <QueueLineup lineup={m.lineup} />}
             </div>
             {confirming === m.id ? (
               <div className="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
@@ -439,6 +443,28 @@ function QueuePanel({
         ))}
       </ol>
     </main>
+  );
+}
+
+/** A queued team match's line-up: each position with the red and white player. */
+function QueueLineup({ lineup }: { lineup: Lineup }) {
+  const size = Math.max(lineup.red.length, lineup.white.length) === 3 ? 3 : 5;
+  const name = (p: Lineup[Side][number] | undefined) =>
+    p ? p.name : <span className="text-neutral-600 italic">Empty</span>;
+  return (
+    <table className="mt-2 w-full max-w-lg text-sm">
+      <tbody>
+        {teamPositions(size).map((pos, i) => (
+          <tr key={pos} className="border-t border-neutral-800">
+            <td className="w-20 py-1 pr-3 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+              {positionLabel(pos)}
+            </td>
+            <td className="w-1/2 truncate py-1 pr-3 text-red-300">{name(lineup.red[i])}</td>
+            <td className="w-1/2 truncate py-1">{name(lineup.white[i])}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
