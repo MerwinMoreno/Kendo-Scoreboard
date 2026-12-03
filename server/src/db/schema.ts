@@ -111,6 +111,8 @@ export const teams = sqliteTable(
       .notNull()
       .references(() => divisions.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    /** Seed, or place in the draw order, when the division's bracket is generated. */
+    seed: integer('seed'),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('teams_division_name_uq').on(t.divisionId, t.name)],

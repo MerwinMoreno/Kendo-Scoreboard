@@ -124,21 +124,7 @@ function DivisionBracket({
     <MatchEditor match={editingFresh} onClose={() => setEditing(null)} />
   );
 
-  // Team divisions have no entrants or generated bracket: their matches are made by hand.
-  if (division.format === 'team') {
-    return (
-      <div className="flex flex-col gap-4">
-        <HandMadeMatches
-          title="Bracket"
-          matches={handMade}
-          teams={teams}
-          empty="No matches yet. Create team matches on the Matches page, or pools on the Teams page, and they show here."
-          onSelect={setEditing}
-        />
-        {editor}
-      </div>
-    );
-  }
+  const team = division.format === 'team';
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(18rem,24rem)_1fr]">
@@ -175,12 +161,14 @@ function DivisionBracket({
             <BracketView bracket={bracket} onSelect={setEditing} />
           ) : (
             <Empty>
-              No bracket yet. Add at least two entrants, choose how to draw it, then generate it.
+              {team
+                ? 'No bracket yet. Add at least two teams on the Teams page, choose how to draw it, then generate it.'
+                : 'No bracket yet. Add at least two entrants, choose how to draw it, then generate it.'}
             </Empty>
           )}
         </Card>
         <HandMadeMatches
-          title="Matches made on the Matches page"
+          title={team ? 'Matches made by hand' : 'Matches made on the Matches page'}
           matches={handMade}
           teams={teams}
           onSelect={setEditing}
@@ -357,6 +345,8 @@ function EntrantsCard({
       .filter((p) => !q || `${p.name} ${p.dojo}`.toLowerCase().includes(q));
   }, [players, entered, filter]);
 
+  const team = division.format === 'team';
+  const who = team ? 'team' : 'player';
   const positions = mode === 'positions';
   const places = bracketSize(Math.max(entries.length, 2));
   const byes = places - entries.length;
@@ -370,18 +360,22 @@ function EntrantsCard({
   const seedsDirty = entries.some((e) => seedValue(e) !== (e.seed === null ? '' : String(e.seed)));
 
   return (
-    <Card title={`Entrants (${entries.length})`}>
+    <Card title={`${team ? 'Teams' : 'Entrants'} (${entries.length})`}>
       <div className="flex flex-col gap-4">
         {entries.length === 0 ? (
-          <Empty>No one is entered in {division.name} yet.</Empty>
+          <Empty>
+            {team
+              ? `No teams in ${division.name} yet. Add them on the Teams page.`
+              : `No one is entered in ${division.name} yet.`}
+          </Empty>
         ) : (
           <>
             <p className="text-xs font-semibold tracking-widest text-neutral-400 uppercase">
               {positions
-                ? 'Position · Player'
+                ? `Position · ${team ? 'Team' : 'Player'}`
                 : mode === 'random'
-                  ? 'Seed (unused for a random draw) · Player'
-                  : 'Seed · Player'}
+                  ? `Seed (unused for a random draw) · ${team ? 'Team' : 'Player'}`
+                  : `Seed · ${team ? 'Team' : 'Player'}`}
             </p>
             <ul className="-mt-3 divide-y divide-neutral-800">
               {shown.map((e) => (
@@ -398,23 +392,25 @@ function EntrantsCard({
                     <p className="truncate font-semibold">{e.name}</p>
                     <p className="truncate text-xs text-neutral-400">{e.dojo}</p>
                   </div>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    title={
-                      e.matchCount > 0
-                        ? 'In a match; delete the bracket first'
-                        : `Remove ${e.name} from ${division.name}`
-                    }
-                    disabled={remove.pending || e.matchCount > 0}
-                    onClick={() =>
-                      remove.run(() =>
-                        api('DELETE', `/api/divisions/${division.id}/entries/${e.id}`),
-                      )
-                    }
-                  >
-                    Remove
-                  </Button>
+                  {!team && (
+                    <Button
+                      size="sm"
+                      tone="ghost"
+                      title={
+                        e.matchCount > 0
+                          ? 'In a match; delete the bracket first'
+                          : `Remove ${e.name} from ${division.name}`
+                      }
+                      disabled={remove.pending || e.matchCount > 0}
+                      onClick={() =>
+                        remove.run(() =>
+                          api('DELETE', `/api/divisions/${division.id}/entries/${e.id}`),
+                        )
+                      }
+                    >
+                      Remove
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -439,76 +435,88 @@ function EntrantsCard({
               </Button>
               <span className="text-xs text-neutral-500">
                 {positions
-                  ? `Type each player's place on the chart, top to bottom (1–${places}): 1 fights 2, 3 fights 4, and so on. ${byes > 0 ? `Leave ${byes} number${byes > 1 ? 's' : ''} unused for bye${byes > 1 ? 's' : ''}, never both numbers of a pair.` : 'Every place is used, so there are no byes.'}`
-                  : 'Seed 1 is the strongest. Unseeded players are drawn at random.'}
+                  ? `Type each ${who}'s place on the chart, top to bottom (1–${places}): 1 fights 2, 3 fights 4, and so on. ${byes > 0 ? `Leave ${byes} number${byes > 1 ? 's' : ''} unused for bye${byes > 1 ? 's' : ''}, never both numbers of a pair.` : 'Every place is used, so there are no byes.'}`
+                  : `Seed 1 is the strongest. Unseeded ${who}s are drawn at random.`}
                 {locked && ` Regenerate the bracket to apply new ${noun}s.`}
               </span>
             </div>
           </>
         )}
 
-        <div className="flex flex-col gap-2 border-t border-neutral-800 pt-3">
-          <h3 className="font-semibold">Add players</h3>
-          <input
-            className={inputClass}
-            placeholder="Search name or dojo"
-            aria-label="Search players to add"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          {candidates.length === 0 ? (
-            <p className="text-sm text-neutral-500">
-              {players.length === 0
-                ? 'Register players first.'
-                : 'Everyone shown is already entered.'}
-            </p>
-          ) : (
-            <ul className="max-h-64 overflow-y-auto rounded-lg border border-neutral-800">
-              {candidates.map((p) => (
-                <li key={p.id}>
-                  <label className="flex min-h-10 cursor-pointer items-center gap-3 px-3 hover:bg-neutral-800">
-                    <input
-                      type="checkbox"
-                      className="size-5"
-                      checked={picked.has(p.id)}
-                      onChange={(e) => {
-                        const next = new Set(picked);
-                        if (e.target.checked) next.add(p.id);
-                        else next.delete(p.id);
-                        setPicked(next);
-                      }}
-                    />
-                    <span className="flex-1 truncate">{p.name}</span>
-                    <span className="truncate text-xs text-neutral-400">{p.dojo}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          <ErrorText error={add.error} />
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={candidates.length === 0}
-              onClick={() => setPicked(new Set(candidates.map((p) => p.id)))}
-            >
-              Select all shown
-            </Button>
-            <Button
-              size="sm"
-              tone="primary"
-              disabled={add.pending || picked.size === 0}
-              onClick={async () => {
-                const ok = await add.run(() =>
-                  api('POST', `/api/divisions/${division.id}/entries`, { playerIds: [...picked] }),
-                );
-                if (ok) setPicked(new Set());
-              }}
-            >
-              Add {picked.size || ''} to {division.name}
-            </Button>
+        {team ? (
+          <p className="border-t border-neutral-800 pt-3 text-sm text-neutral-400">
+            Every team in {division.name} goes into the draw. Add or change teams on the{' '}
+            <a href="#teams" className="font-semibold text-emerald-300 hover:underline">
+              Teams page
+            </a>
+            .
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2 border-t border-neutral-800 pt-3">
+            <h3 className="font-semibold">Add players</h3>
+            <input
+              className={inputClass}
+              placeholder="Search name or dojo"
+              aria-label="Search players to add"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            {candidates.length === 0 ? (
+              <p className="text-sm text-neutral-500">
+                {players.length === 0
+                  ? 'Register players first.'
+                  : 'Everyone shown is already entered.'}
+              </p>
+            ) : (
+              <ul className="max-h-64 overflow-y-auto rounded-lg border border-neutral-800">
+                {candidates.map((p) => (
+                  <li key={p.id}>
+                    <label className="flex min-h-10 cursor-pointer items-center gap-3 px-3 hover:bg-neutral-800">
+                      <input
+                        type="checkbox"
+                        className="size-5"
+                        checked={picked.has(p.id)}
+                        onChange={(e) => {
+                          const next = new Set(picked);
+                          if (e.target.checked) next.add(p.id);
+                          else next.delete(p.id);
+                          setPicked(next);
+                        }}
+                      />
+                      <span className="flex-1 truncate">{p.name}</span>
+                      <span className="truncate text-xs text-neutral-400">{p.dojo}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <ErrorText error={add.error} />
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                disabled={candidates.length === 0}
+                onClick={() => setPicked(new Set(candidates.map((p) => p.id)))}
+              >
+                Select all shown
+              </Button>
+              <Button
+                size="sm"
+                tone="primary"
+                disabled={add.pending || picked.size === 0}
+                onClick={async () => {
+                  const ok = await add.run(() =>
+                    api('POST', `/api/divisions/${division.id}/entries`, {
+                      playerIds: [...picked],
+                    }),
+                  );
+                  if (ok) setPicked(new Set());
+                }}
+              >
+                Add {picked.size || ''} to {division.name}
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </Card>
   );

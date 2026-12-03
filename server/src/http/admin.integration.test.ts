@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import type {
   AdminMatchDto,
+  BracketDto,
   ClientToServerEvents,
   CourtBoardDto,
   DivisionDto,
+  EntryDto,
   MatchLogDto,
   PlayerDto,
   ServerToClientEvents,
@@ -457,6 +459,53 @@ describe('team divisions', () => {
     ]);
   });
 
+  it('seeds and generates a bracket of team matches', async () => {
+    await start();
+    const div = await teamDivision();
+    const add = (name: string) =>
+      ok<PlayerDto>('POST', '/api/players', { name, dojo: 'Metro Ken' });
+    const team = async (name: string, ...members: string[]) => {
+      const ids: number[] = [];
+      for (const m of members) ids.push((await add(m)).id);
+      return ok<TeamDto>('POST', '/api/teams', { divisionId: div.id, name, playerIds: ids });
+    };
+    const a = await team('Alpha', 'A1', 'A2');
+    const b = await team('Bravo', 'B1');
+    const c = await team('Charlie', 'C1');
+
+    const entries = await ok<EntryDto[]>('GET', `/api/divisions/${div.id}/entries`);
+    expect(entries.map((e) => [e.name, e.playerId, e.dojo])).toEqual([
+      ['Alpha', null, 'A1, A2'],
+      ['Bravo', null, 'B1'],
+      ['Charlie', null, 'C1'],
+    ]);
+
+    // Alpha is seed 1, so it gets the bye.
+    await ok('PUT', `/api/divisions/${div.id}/seeds`, {
+      seeds: [{ entryId: a.id, seed: 1 }],
+    });
+    const bracket = await ok<BracketDto>('POST', `/api/divisions/${div.id}/bracket`, {
+      mode: 'manual',
+    });
+    expect(bracket.size).toBe(4);
+    expect(bracket.entriesChanged).toBe(false);
+    const [semis, final] = bracket.rounds;
+    const bye = semis!.matches.find((m) => m.resultType === 'bye')!;
+    const real = semis!.matches.find((m) => m.resultType !== 'bye')!;
+    expect(bye.red?.name).toBe('Alpha');
+    expect([real.red?.teamId, real.white?.teamId].sort()).toEqual([b.id, c.id].sort());
+    expect(real.format).toBe('team');
+    // The bye winner already waits in the final, with their roster as the line-up.
+    const fin = final!.matches[0]!;
+    expect(fin.red?.teamId).toBe(a.id);
+    expect(fin.lineup?.red.map((p) => p?.name ?? null)).toEqual(['A1', 'A2', null, null, null]);
+
+    // A team added later shows the bracket is out of date.
+    await team('Delta', 'D1');
+    const after = await ok<BracketDto>('GET', `/api/divisions/${div.id}/bracket`);
+    expect(after.entriesChanged).toBe(true);
+  });
+
   it('builds a team from picked players and edits it', async () => {
     await start();
     const div = await teamDivision();
@@ -517,8 +566,10 @@ describe('team divisions', () => {
 
     const entries = await api('POST', `/api/divisions/${div.id}/entries`, { playerIds: [chi.id] });
     expect(entries.status).toBe(400);
+    // Teams, not player entries, go into a team division's bracket.
     const bracket = await api('POST', `/api/divisions/${div.id}/bracket`, { mode: 'random' });
-    expect(bracket.status).toBe(400);
+    expect(bracket.status).toBe(200);
+    await ok('DELETE', `/api/divisions/${div.id}/bracket`);
 
     const switchFormat = await api('PUT', `/api/divisions/${div.id}`, {
       name: div.name,

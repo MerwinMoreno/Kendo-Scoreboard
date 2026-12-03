@@ -10,7 +10,15 @@ import {
 } from '@kendo/shared';
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client.js';
-import { brackets, divisionEntries, divisions, matches, players } from '../db/schema.js';
+import {
+  brackets,
+  divisionEntries,
+  divisions,
+  matches,
+  players,
+  teamMembers,
+  teams,
+} from '../db/schema.js';
 import { conflict, HttpError, notFound, parse } from '../http/errors.js';
 import { hasStarted } from './advance.js';
 import { selectMatches } from './court-queries.js';
@@ -32,7 +40,8 @@ export class BracketService {
   // ---- entrants -----------------------------------------------------------------
 
   listEntries(divisionId: number): EntryDto[] {
-    this.requireDivision(divisionId);
+    const division = this.requireDivision(divisionId);
+    if (division.format === 'team') return this.listTeamEntries(divisionId);
     const rows = this.db
       .select({
         id: divisionEntries.id,
@@ -101,15 +110,8 @@ export class BracketService {
   /** Set manual seeds. Seeds must be unique; null clears a seed. */
   setSeeds(divisionId: number, raw: unknown): EntryDto[] {
     const input = parse(seedsSchema, raw);
-    this.requireDivision(divisionId);
-    const ids = new Set(
-      this.db
-        .select({ id: divisionEntries.id })
-        .from(divisionEntries)
-        .where(eq(divisionEntries.divisionId, divisionId))
-        .all()
-        .map((e) => e.id),
-    );
+    const team = this.requireDivision(divisionId).format === 'team';
+    const ids = new Set(this.bracketEntries(divisionId, team).map((e) => e.entryId));
     const seeds = input.seeds.map((s) => s.seed).filter((s): s is number => s !== null);
     if (new Set(seeds).size !== seeds.length) {
       throw new HttpError(400, 'VALIDATION', 'Each seed number can only be used once');
@@ -124,10 +126,14 @@ export class BracketService {
     }
     this.db.transaction((tx) => {
       for (const s of input.seeds) {
-        tx.update(divisionEntries)
-          .set({ seed: s.seed })
-          .where(eq(divisionEntries.id, s.entryId))
-          .run();
+        if (team) {
+          tx.update(teams).set({ seed: s.seed }).where(eq(teams.id, s.entryId)).run();
+        } else {
+          tx.update(divisionEntries)
+            .set({ seed: s.seed })
+            .where(eq(divisionEntries.id, s.entryId))
+            .run();
+        }
       }
     });
     this.opts.onChanged([]);
@@ -137,7 +143,7 @@ export class BracketService {
   // ---- brackets -----------------------------------------------------------------
 
   getBracket(divisionId: number): BracketDto | null {
-    this.requireDivision(divisionId);
+    const division = this.requireDivision(divisionId);
     const b = this.db.select().from(brackets).where(eq(brackets.divisionId, divisionId)).get();
     if (!b) return null;
     const all = selectMatches(this.db, eq(matches.bracketId, b.id));
@@ -154,13 +160,9 @@ export class BracketService {
         .flatMap((m) => [m.red?.entryId, m.white?.entryId])
         .filter((x) => x !== undefined),
     );
-    const current = this.db
-      .select({ id: divisionEntries.id })
-      .from(divisionEntries)
-      .where(eq(divisionEntries.divisionId, divisionId))
-      .all();
+    const current = this.bracketEntries(divisionId, division.format === 'team');
     const entriesChanged =
-      current.length !== inBracket.size || current.some((e) => !inBracket.has(e.id));
+      current.length !== inBracket.size || current.some((e) => !inBracket.has(e.entryId));
 
     return {
       size: b.size,
@@ -179,15 +181,22 @@ export class BracketService {
    */
   generate(divisionId: number, raw: unknown): BracketDto {
     const input = parse(generateBracketSchema, raw);
-    const division = this.requireIndividualDivision(divisionId);
-    const entries = this.db
-      .select({ entryId: divisionEntries.id, seed: divisionEntries.seed })
-      .from(divisionEntries)
-      .where(eq(divisionEntries.divisionId, divisionId))
-      .all();
+    const division = this.requireDivision(divisionId);
+    const team = division.format === 'team';
+    const entries = this.bracketEntries(divisionId, team);
     if (entries.length < 2) {
-      throw new HttpError(400, 'VALIDATION', 'Enter at least two players in this division first');
+      throw new HttpError(
+        400,
+        'VALIDATION',
+        team
+          ? 'Add at least two teams on the Teams page first'
+          : 'Enter at least two players in this division first',
+      );
     }
+    const size = division.teamSize === 3 ? 3 : 5;
+    // Each team fights in its roster order; members may swap after its first match.
+    const lineupOf = (teamId: number | null) =>
+      teamId === null ? Array.from({ length: size }, () => null) : this.rosterIds(teamId, size);
     let plan;
     try {
       plan = generateBracket(entries, input.mode, this.opts.random);
@@ -231,8 +240,14 @@ export class BracketService {
             bracketId: b.id,
             round: m.round,
             slot: m.slot,
-            redEntryId: m.red,
-            whiteEntryId: m.white,
+            ...(team
+              ? {
+                  format: 'team' as const,
+                  redTeamId: m.red,
+                  whiteTeamId: m.white,
+                  lineupJson: JSON.stringify({ red: lineupOf(m.red), white: lineupOf(m.white) }),
+                }
+              : { redEntryId: m.red, whiteEntryId: m.white }),
             nextMatchId: ids.get(nextKey) ?? null,
             nextSide: m.round < plan.rounds ? (m.slot % 2 === 0 ? 'red' : 'white') : null,
             matchNumber: numbers.get(`${m.round}:${m.slot}`) ?? null,
@@ -276,6 +291,74 @@ export class BracketService {
   }
 
   // ---- helpers ------------------------------------------------------------------
+
+  /** A team division's teams as bracket entrants, with their line-up shown as the "dojo". */
+  private listTeamEntries(divisionId: number): EntryDto[] {
+    const rows = this.db
+      .select({ id: teams.id, name: teams.name, seed: teams.seed })
+      .from(teams)
+      .where(eq(teams.divisionId, divisionId))
+      .orderBy(asc(teams.name))
+      .all();
+    if (rows.length === 0) return [];
+    const members = this.db
+      .select({ teamId: teamMembers.teamId, position: teamMembers.position, name: players.name })
+      .from(teamMembers)
+      .innerJoin(players, eq(players.id, teamMembers.playerId))
+      .where(
+        inArray(
+          teamMembers.teamId,
+          rows.map((r) => r.id),
+        ),
+      )
+      .orderBy(asc(teamMembers.position))
+      .all();
+    const used = new Map<number, number>();
+    for (const m of this.db
+      .select({ red: matches.redTeamId, white: matches.whiteTeamId })
+      .from(matches)
+      .where(eq(matches.divisionId, divisionId))
+      .all()) {
+      for (const id of [m.red, m.white]) if (id !== null) used.set(id, (used.get(id) ?? 0) + 1);
+    }
+    return rows.map((r) => ({
+      ...r,
+      playerId: null,
+      dojo: members
+        .filter((m) => m.teamId === r.id)
+        .map((m) => m.name)
+        .join(', '),
+      matchCount: used.get(r.id) ?? 0,
+    }));
+  }
+
+  /** Who goes into the draw: division entries, or for a team division its teams. */
+  private bracketEntries(divisionId: number, team: boolean) {
+    return team
+      ? this.db
+          .select({ entryId: teams.id, seed: teams.seed })
+          .from(teams)
+          .where(eq(teams.divisionId, divisionId))
+          .all()
+      : this.db
+          .select({ entryId: divisionEntries.id, seed: divisionEntries.seed })
+          .from(divisionEntries)
+          .where(eq(divisionEntries.divisionId, divisionId))
+          .all();
+  }
+
+  /** A team's roster as player ids per position, null where a position is empty. */
+  private rosterIds(teamId: number, size: number): (number | null)[] {
+    const members = this.db
+      .select({ position: teamMembers.position, playerId: teamMembers.playerId })
+      .from(teamMembers)
+      .where(eq(teamMembers.teamId, teamId))
+      .all();
+    return Array.from(
+      { length: size },
+      (_, i) => members.find((m) => m.position === i)?.playerId ?? null,
+    );
+  }
 
   /** Player entries and brackets are for individual divisions; teams are entered by roster. */
   private requireIndividualDivision(id: number) {

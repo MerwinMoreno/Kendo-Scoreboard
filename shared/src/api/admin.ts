@@ -271,8 +271,10 @@ export const returnToQueueSchema = z.object({
 });
 
 export interface EntryDto {
+  /** The division entry, or in a team division the team. */
   id: number;
-  playerId: number;
+  /** Null for a team. */
+  playerId: number | null;
   name: string;
   dojo: string;
   seed: number | null;
