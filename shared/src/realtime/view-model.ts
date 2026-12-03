@@ -33,6 +33,8 @@ export interface PointView {
   kind: PointKind;
   symbol: string;
   phase: Phase;
+  /** The first point of the bout by either side: the only one circled on the scoreboard. */
+  first: boolean;
 }
 
 export interface SideView {
@@ -187,10 +189,19 @@ export function endMark(result: BoutResult): string {
   }
 }
 
-const pointViews = (bout: BoutState, side: Side): PointView[] =>
-  bout.points
+/** A side's points in order. `bout.points` is chronological, so its head is the first point. */
+const pointViews = (bout: BoutState, side: Side): PointView[] => {
+  const firstSeq = bout.points[0]?.seq;
+  return bout.points
     .filter((p) => p.side === side)
-    .map((p) => ({ seq: p.seq, kind: p.kind, symbol: POINT_SYMBOLS[p.kind], phase: p.phase }));
+    .map((p) => ({
+      seq: p.seq,
+      kind: p.kind,
+      symbol: POINT_SYMBOLS[p.kind],
+      phase: p.phase,
+      first: p.seq === firstSeq,
+    }));
+};
 
 function teamView(state: MatchState, bout: BoutState, completed: boolean): TeamView {
   const regular = state.bouts.filter((b) => !b.daihyosen).length;

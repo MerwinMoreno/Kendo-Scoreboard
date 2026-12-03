@@ -204,9 +204,10 @@ function BoutSide({ side, name }: { side: SideView; name: string | undefined }) 
         {side.points.map((p) => (
           <span
             key={p.seq}
-            className={`flex size-[min(8vw,10vh)] items-center justify-center rounded-full border-[0.5vw] text-[min(5vw,6.5vh)] font-black ${
-              red ? 'border-white' : 'border-black'
-            }`}
+            className={`flex size-[min(8vw,10vh)] items-center justify-center rounded-full border-[0.5vw] text-[min(5vw,6.5vh)] font-black ${circle(
+              p.first,
+              red,
+            )}`}
           >
             {p.symbol}
           </span>
@@ -229,8 +230,21 @@ function ScoreSheet({ team }: { team: TeamView }) {
     </span>
   );
   const marks = (row: TeamView['rows'][number], side: Side) => (
-    <span className={`font-mono font-bold ${side === 'red' ? 'text-right' : ''}`}>
-      {row.points[side].map((p) => p.symbol).join(' ')}
+    <span
+      className={`inline-flex items-center gap-[0.4vw] font-mono font-bold ${
+        side === 'red' ? 'justify-end' : ''
+      }`}
+    >
+      {row.points[side].map((p) => (
+        <span
+          key={p.seq}
+          className={`inline-flex size-[1.6em] items-center justify-center rounded-full border-[0.15em] ${
+            p.first ? 'border-current' : 'border-transparent'
+          }`}
+        >
+          {p.symbol}
+        </span>
+      ))}
       {row.hansoku[side] > 0 && (
         <span className="mx-[0.5vw] text-amber-300">{'▲'.repeat(row.hansoku[side])}</span>
       )}
@@ -263,6 +277,13 @@ function ScoreSheet({ team }: { team: TeamView }) {
   );
 }
 
+/**
+ * Only the match's first point is circled, as on a paper scoreboard. Later points keep a
+ * transparent ring so every letter takes the same space.
+ */
+const circle = (first: boolean, onRed: boolean) =>
+  first ? (onRed ? 'border-white' : 'border-black') : 'border-transparent';
+
 function SidePanel({ side }: { side: SideView }) {
   const red = side.side === 'red';
   const base = red ? 'bg-aka text-white' : 'bg-shiro text-black';
@@ -288,9 +309,10 @@ function SidePanel({ side }: { side: SideView }) {
         {side.points.map((p) => (
           <span
             key={p.seq}
-            className={`flex size-[min(11vw,16vh)] items-center justify-center rounded-full border-[0.6vw] text-[min(7vw,10vh)] font-black ${
-              red ? 'border-white' : 'border-black'
-            }`}
+            className={`flex size-[min(11vw,16vh)] items-center justify-center rounded-full border-[0.6vw] text-[min(7vw,10vh)] font-black ${circle(
+              p.first,
+              red,
+            )}`}
           >
             {p.symbol}
           </span>

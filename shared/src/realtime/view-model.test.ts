@@ -62,6 +62,30 @@ describe('matchView', () => {
     expect(v?.canUndo).toBe(true);
   });
 
+  it('marks only the first point of the match, whichever side scored it', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'white', technique: 'men' });
+    h.ok({ type: 'score', side: 'red', technique: 'kote' });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    let v = matchView(snap(h), h.now);
+    expect(v?.white.points.map((p) => [p.symbol, p.first])).toEqual([['M', true]]);
+    expect(v?.red.points.map((p) => [p.symbol, p.first])).toEqual([
+      ['K', false],
+      ['M', false],
+    ]);
+
+    // Undo back to white's men alone, then remove it: red's next point becomes the first.
+    h.ok({ type: 'undo' });
+    h.ok({ type: 'undo' });
+    h.ok({ type: 'undo' });
+    h.ok({ type: 'hansoku', side: 'white' });
+    h.ok({ type: 'hansoku', side: 'white' }); // gives red a point (H)
+    h.ok({ type: 'score', side: 'white', technique: 'do' });
+    v = matchView(snap(h), h.now);
+    expect(v?.red.points.map((p) => [p.symbol, p.first])).toEqual([['H', true]]);
+    expect(v?.white.points.map((p) => [p.symbol, p.first])).toEqual([['D', false]]);
+  });
+
   it('marks the winner and switches the controls once decided', () => {
     const h = new MatchHarness();
     h.ok({ type: 'score', side: 'white', technique: 'men' });
