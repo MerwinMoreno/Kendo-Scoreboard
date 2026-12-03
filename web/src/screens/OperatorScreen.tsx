@@ -396,11 +396,14 @@ function QueuePanel({
           <li key={m.id} className="flex flex-col gap-3 rounded-2xl bg-neutral-900 p-4">
             <div className="flex flex-wrap items-center gap-4">
               <div className="min-w-0 flex-1">
-                <p className="text-sm text-neutral-400">
-                  {m.matchNumber !== null && `Match ${m.matchNumber}`}
-                  {m.divisionName && ` · ${m.divisionName}`}
-                  {m.roundLabel && ` · ${m.roundLabel}`}
-                </p>
+                <h3 className="text-2xl font-bold">
+                  {m.matchNumber !== null ? `Match ${m.matchNumber}` : 'Match'}
+                </h3>
+                {(m.divisionName ?? m.roundLabel) && (
+                  <p className="text-base text-neutral-400">
+                    {[m.divisionName, m.roundLabel].filter(Boolean).join(' · ')}
+                  </p>
+                )}
                 {!m.lineup && (
                   <p className="truncate text-lg">
                     <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>
@@ -998,7 +1001,7 @@ function QueueButton({
       type="button"
       disabled={disabled}
       onClick={() => void onClick()}
-      className={`h-14 w-32 shrink-0 rounded-xl text-lg font-bold active:scale-[0.98] disabled:opacity-40 ${TONES[tone]}`}
+      className={`h-12 w-28 shrink-0 rounded-xl text-base font-bold active:scale-[0.98] disabled:opacity-40 ${TONES[tone]}`}
     >
       {children}
     </button>
