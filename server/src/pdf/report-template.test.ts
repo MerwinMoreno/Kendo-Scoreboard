@@ -168,3 +168,71 @@ describe('scoreHtml', () => {
     expect(scoreHtml(null)).toBe('');
   });
 });
+
+describe('team matches in the report', () => {
+  const noFouls = { red: 0, white: 0 };
+  const teamMatch: MatchHistoryDto = {
+    ...match(1, 1, 0, 'Metro A', 'Metro B', 'red'),
+    format: 'team',
+    team: {
+      tally: { red: { wins: 1, ippon: 2 }, white: { wins: 0, ippon: 1 } },
+      bouts: [
+        {
+          label: 'Senpo',
+          red: { playerId: 1, name: 'Ana Reyes', rank: '1st Dan' },
+          white: { playerId: 2, name: 'Ben Cruz', rank: null },
+          score: {
+            red: ['M', 'K'],
+            white: ['D'],
+            hansoku: noFouls,
+            encho: false,
+            firstSide: 'white',
+          },
+          winner: 'red',
+          finished: true,
+          endMark: '✓',
+        },
+        {
+          label: 'Chuken',
+          red: { playerId: 3, name: 'Carl Lim', rank: null },
+          white: null,
+          score: {
+            red: [],
+            white: [],
+            hansoku: { red: 1, white: 0 },
+            encho: false,
+            firstSide: null,
+          },
+          winner: null,
+          finished: true,
+          endMark: '×',
+        },
+      ],
+    },
+  };
+  const html = renderDivisionReport({
+    tournamentName: 'Cup',
+    divisionName: 'Teams',
+    rules: DEFAULT_RULES,
+    bracket: null,
+    matches: [teamMatch],
+    generatedAt: new Date('2026-10-19T09:00:00'),
+  });
+
+  it('shows bout wins and ippon instead of one bout score', () => {
+    expect(html).toContain('<td class="score">1–0 wins · 2–1 ippon</td>');
+  });
+
+  it('lists every position with both players and their points', () => {
+    expect(html).toContain('Bout by bout');
+    expect(html).toContain('>Senpo<');
+    expect(html).toContain('Ana Reyes <span class="dojo">1st Dan</span>');
+    expect(html).toContain('Ben Cruz');
+    expect(html).toContain('<span class="pt">M</span><span class="pt">K</span>');
+    expect(html).toContain('<span class="pt first">D</span>');
+    expect(html).toContain('<td class="player red won">Ana Reyes');
+    expect(html).toContain('>Chuken<');
+    expect(html).toContain('>×<');
+    expect(html).toContain('<span class="hansoku">▲</span>');
+  });
+});

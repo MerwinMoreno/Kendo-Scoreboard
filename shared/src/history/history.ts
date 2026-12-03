@@ -1,11 +1,19 @@
-import { SIDES, courtLetter, teamPositions, type Side } from '../domain/types.js';
+import {
+  SIDES,
+  courtLetter,
+  positionLabel,
+  teamPositions,
+  type LineupMember,
+  type Side,
+} from '../domain/types.js';
 import type { MatchEvent } from '../events/events.js';
 import { POINT_SYMBOLS, RESULT_LABELS, formatClock } from '../realtime/labels.js';
 import type { AdminMatchDto } from '../api/admin.js';
 import type { CompetitorInfo } from '../realtime/protocol.js';
 import { undoneSeqs } from '../reducer/project.js';
-import { activeBout } from '../reducer/selectors.js';
-import type { MatchState } from '../reducer/state.js';
+import { activeBout, teamScore, type TeamTally } from '../reducer/selectors.js';
+import type { BoutState, MatchState } from '../reducer/state.js';
+import { endMark } from '../realtime/view-model.js';
 
 export interface ScoreSummary {
   red: string[];
@@ -23,6 +31,10 @@ export interface ScoreSummary {
 export function scoreSummary(state: MatchState): ScoreSummary | null {
   const bout = activeBout(state);
   if (!state.loaded || !bout) return null;
+  return boutScore(bout);
+}
+
+function boutScore(bout: BoutState): ScoreSummary {
   const symbols = (side: Side) =>
     bout.points.filter((p) => p.side === side).map((p) => POINT_SYMBOLS[p.kind]);
   return {
@@ -32,6 +44,44 @@ export function scoreSummary(state: MatchState): ScoreSummary | null {
     encho: bout.phase === 'encho',
     // Points are chronological, so the first one decides which symbol is circled.
     firstSide: bout.points[0]?.side ?? null,
+  };
+}
+
+export interface TeamBoutSummary {
+  /** Senpo, Jiho, … or Daihyosen. */
+  label: string;
+  red: LineupMember | null;
+  white: LineupMember | null;
+  score: ScoreSummary;
+  /** The bout's winner once finished; null is a hikiwake or an unfinished bout. */
+  winner: Side | null;
+  finished: boolean;
+  /** Short mark for how the bout ended: E, Hantei, ×, Fusensho… */
+  endMark: string | null;
+}
+
+export interface TeamMatchSummary {
+  bouts: TeamBoutSummary[];
+  /** Bout wins and ippon per team over the regular bouts. */
+  tally: Record<Side, TeamTally>;
+}
+
+/** Every bout of a team match with who fought it and their points, for history and reports. */
+export function teamSummary(state: MatchState): TeamMatchSummary | null {
+  if (state.format !== 'team' || !state.loaded || state.bouts.length === 0) return null;
+  const regular = state.bouts.filter((b) => !b.daihyosen).length;
+  const labels = regular === 3 || regular === 5 ? teamPositions(regular).map(positionLabel) : [];
+  return {
+    bouts: state.bouts.map((b, i) => ({
+      label: b.daihyosen ? 'Daihyosen' : (labels[i] ?? `Bout ${i + 1}`),
+      red: b.daihyosen ? (b.representatives?.red ?? null) : (state.lineup?.red[i] ?? null),
+      white: b.daihyosen ? (b.representatives?.white ?? null) : (state.lineup?.white[i] ?? null),
+      score: boutScore(b),
+      winner: b.result?.winner ?? null,
+      finished: Boolean(b.result),
+      endMark: b.result ? endMark(b.result) : null,
+    })),
+    tally: teamScore(state),
   };
 }
 
@@ -178,6 +228,8 @@ export function describeEvents(events: readonly MatchEvent[], ctx: EventContext)
 /** A match as listed in history views. */
 export interface MatchHistoryDto extends AdminMatchDto {
   score: ScoreSummary | null;
+  /** Team matches: every bout with its players and points. */
+  team?: TeamMatchSummary | null;
 }
 
 export interface PlayerMatchDto extends MatchHistoryDto {

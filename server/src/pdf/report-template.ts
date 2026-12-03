@@ -8,6 +8,7 @@ import {
   type RulesConfig,
   type ScoreSummary,
   type Side,
+  type TeamMatchSummary,
 } from '@kendo/shared';
 
 export interface DivisionReport {
@@ -104,7 +105,7 @@ function bracketHtml(bracket: BracketDto, byId: Map<number, MatchHistoryDto>): s
         // Already-escaped HTML pieces: the match number and the score marks.
         const meta = bye
           ? 'bye'
-          : [m.matchNumber !== null ? `#${m.matchNumber}` : '', full ? scoreHtml(full.score) : '']
+          : [m.matchNumber !== null ? `#${m.matchNumber}` : '', full ? matchScoreHtml(full) : '']
               .filter(Boolean)
               .join(' · ');
         return `<div class="cell" style="grid-column:${col + 1};grid-row:${2 + (m.slot ?? 0) * span} / span ${span}">
@@ -131,6 +132,69 @@ export function scoreHtml(score: ScoreSummary | null): string {
   }`;
 }
 
+/** Team tally as text: "3–1 wins · 5–2 ippon". */
+function tallyHtml(t: TeamMatchSummary): string {
+  const { red, white } = t.tally;
+  return `${red.wins}–${white.wins} wins · ${red.ippon}–${white.ippon} ippon`;
+}
+
+/** A match's score: the point marks, or for a team match its bout wins and ippon. */
+function matchScoreHtml(m: MatchHistoryDto): string {
+  return m.team ? tallyHtml(m.team) : scoreHtml(m.score);
+}
+
+const member = (p: { name: string; rank: string | null } | null) =>
+  p
+    ? `${esc(p.name)}${p.rank ? ` <span class="dojo">${esc(p.rank)}</span>` : ''}`
+    : '<span class="muted">—</span>';
+
+/** One team match bout by bout: who fought each position and the points they took. */
+function teamMatchHtml(m: MatchHistoryDto, team: TeamMatchSummary): string {
+  const w = m.status === 'completed' && m.winnerSide ? m[m.winnerSide] : null;
+  const rows = team.bouts
+    .map((b) => {
+      const won = (side: Side) => (b.finished && b.winner === side ? ' won' : '');
+      const marks = (side: Side) => {
+        const html = scoreMarks(b.score, side)
+          .map((x) => `<span class="pt${x.first ? ' first' : ''}">${esc(x.symbol)}</span>`)
+          .join('');
+        const fouls =
+          b.score.hansoku[side] > 0
+            ? ` <span class="hansoku">${'▲'.repeat(b.score.hansoku[side])}</span>`
+            : '';
+        return html + fouls;
+      };
+      return `<tr>
+        <td class="pos">${esc(b.label)}</td>
+        <td class="player red${won('red')}">${member(b.red)}</td>
+        <td class="marks red">${marks('red')}</td>
+        <td class="end">${b.endMark ? esc(b.endMark) : b.finished ? '' : '<span class="muted">–</span>'}</td>
+        <td class="marks">${marks('white')}</td>
+        <td class="player${won('white')}">${member(b.white)}</td>
+      </tr>`;
+    })
+    .join('');
+  return `<article class="team-match">
+    <h3>${m.matchNumber !== null ? `#${m.matchNumber} · ` : ''}${esc(m.roundLabel ?? '')}
+      <span class="tally">${tallyHtml(team)}${w ? ` · <strong>${esc(w.name)}</strong> wins` : ''}</span></h3>
+    <table class="bouts">
+      <thead><tr><th></th>
+        <th class="player red"><span class="dot red"></span>${name(m.red, 'TBD')}</th><th></th><th></th><th></th>
+        <th class="player"><span class="dot white"></span>${name(m.white, 'TBD')}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </article>`;
+}
+
+function teamDetails(matches: MatchHistoryDto[]): string {
+  const played = matches.filter((m) => m.team);
+  if (played.length === 0) return '';
+  return `<section class="team-details">
+    <h2>Bout by bout</h2>
+    ${played.map((m) => (m.team ? teamMatchHtml(m, m.team) : '')).join('')}
+  </section>`;
+}
+
 function resultsTable(matches: MatchHistoryDto[]): string {
   if (matches.length === 0) return '<p class="muted">No matches yet.</p>';
   const rows = matches
@@ -149,7 +213,7 @@ function resultsTable(matches: MatchHistoryDto[]): string {
         <td><span class="dot white"></span>${name(m.white, 'TBD')}</td>
         <td class="win">${w ? esc(w.name) : ''}</td>
         <td>${status}</td>
-        <td class="score">${scoreHtml(m.score)}</td>
+        <td class="score">${matchScoreHtml(m)}</td>
       </tr>`;
     })
     .join('');
@@ -222,6 +286,22 @@ export function renderDivisionReport(r: DivisionReport): string {
   .dot { display: inline-block; width: 2.2mm; height: 2.2mm; border-radius: 50%; margin-right: 1.5mm; vertical-align: middle; border: .2mm solid #999; }
   .dot.red { background: #c8102e; border-color: #c8102e; }
   .dot.white { background: #fff; }
+  .team-details { margin-top: 6mm; }
+  .team-match { break-inside: avoid; margin-bottom: 5mm; }
+  .team-match h3 { font-size: 10.5pt; margin: 0 0 1.5mm; display: flex; justify-content: space-between; gap: 4mm; }
+  .team-match .tally { font-weight: 400; color: #444; }
+  table.bouts { width: 100%; border-collapse: collapse; font-size: 9pt; table-layout: fixed; }
+  .bouts th { border-bottom: .4mm solid #111; padding: 1mm 1.5mm; font-weight: 700; }
+  .bouts td { border-bottom: .2mm solid #ddd; padding: .8mm 1.5mm; vertical-align: middle; }
+  .bouts tr { break-inside: avoid; }
+  .bouts .pos { width: 20mm; font-size: 8pt; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+  .bouts .player { text-align: left; }
+  .bouts .player.red { text-align: right; }
+  .bouts .player.won { font-weight: 700; }
+  .bouts .marks { width: 22mm; white-space: nowrap; }
+  .bouts .marks.red { text-align: right; }
+  .bouts .end { width: 16mm; text-align: center; font-size: 8pt; color: #444; }
+  .hansoku { font-size: .75em; color: #888; }
   @media screen { body { padding: 10mm; max-width: ${size.width}mm; margin: 0 auto; } }
 </style></head>
 <body>
@@ -235,5 +315,6 @@ export function renderDivisionReport(r: DivisionReport): string {
     <h2>Results</h2>
     ${resultsTable(r.matches)}
   </section>
+  ${teamDetails(r.matches)}
 </body></html>`;
 }

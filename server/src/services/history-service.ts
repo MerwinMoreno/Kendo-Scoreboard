@@ -1,6 +1,7 @@
 import {
   describeEvents,
   scoreSummary,
+  teamSummary,
   type AdminMatchDto,
   type MatchHistoryDto,
   type MatchLogDto,
@@ -101,7 +102,9 @@ export class HistoryService {
 
   private withScore(m: AdminMatchDto): MatchHistoryDto {
     const started = m.status === 'in_progress' || m.status === 'completed';
-    return { ...m, score: started ? scoreSummary(matchState(this.db, m.id)) : null };
+    if (!started) return { ...m, score: null };
+    const state = matchState(this.db, m.id);
+    return { ...m, score: scoreSummary(state), team: teamSummary(state) };
   }
 
   private tournamentId(): number {
