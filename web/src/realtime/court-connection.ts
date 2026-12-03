@@ -120,6 +120,18 @@ export class CourtConnection {
     }
   }
 
+  /** Take a waiting match off this court's queue. */
+  async dequeueMatch(matchId: number): Promise<Ack> {
+    if (!this.socket.connected) return notConnected;
+    try {
+      return await this.socket
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck('match:dequeue', { matchId, clientCmdId: newCommandId() });
+    } catch {
+      return timeoutAck;
+    }
+  }
+
   private async onConnect(): Promise<void> {
     if (await this.join()) await this.syncClock();
   }

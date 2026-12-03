@@ -76,7 +76,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     onChanged: notifyChange,
   });
 
-  registerSockets(io, db, matches, fastify.log, adminPin);
+  registerSockets(io, db, matches, fastify.log, adminPin, admin);
 
   fastify.setErrorHandler((err: FastifyError | HttpError, _req, reply) => {
     if (err instanceof HttpError) {

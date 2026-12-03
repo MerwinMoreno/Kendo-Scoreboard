@@ -90,4 +90,6 @@ export interface ClientToServerEvents {
   'time:ping': (clientSendMs: number, ack: (serverNowMs: number) => void) => void;
   'match:load': (cmd: LoadMatchCommand, ack: (res: Ack) => void) => void;
   'match:command': (cmd: OperatorCommand, ack: (res: Ack) => void) => void;
+  /** Take a waiting match off this court's queue; it goes back to the unassigned list. */
+  'match:dequeue': (cmd: LoadMatchCommand, ack: (res: Ack) => void) => void;
 }

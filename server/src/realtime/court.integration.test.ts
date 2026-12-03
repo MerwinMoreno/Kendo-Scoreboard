@@ -333,3 +333,36 @@ describe('server-authoritative timer', () => {
     expect(bout(snapshot).timer.running).toBe(false);
   });
 });
+
+describe('removing a match from the queue', () => {
+  it('lets the operator take a waiting match off their own court only', async () => {
+    const op = await joinCourt('operator', 1);
+    const [first, second, third] = op.snapshot.queue.map((m) => m.id);
+    const display = await joinCourt('display', 2);
+
+    // Not from another court's screen, and not from a display.
+    const other = await joinCourt('operator', 2);
+    expect(
+      await other.c.emitWithAck('match:dequeue', { matchId: second!, clientCmdId: cmdId() }),
+    ).toMatchObject({ ok: false, error: { code: 'WRONG_MATCH' } });
+    expect(
+      await display.c.emitWithAck('match:dequeue', { matchId: second!, clientCmdId: cmdId() }),
+    ).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+
+    const updated = nextState(op.c, (s) => s.queue.length === 2);
+    expect(
+      await op.c.emitWithAck('match:dequeue', { matchId: second!, clientCmdId: cmdId() }),
+    ).toEqual({ ok: true, data: undefined });
+    expect((await updated).queue.map((m) => m.id)).toEqual([first, third]);
+    expect(app.db.select().from(matches).where(eq(matches.id, second!)).get()).toMatchObject({
+      courtId: null,
+      queuePosition: null,
+    });
+
+    // A match already loaded on court cannot be removed this way.
+    await op.c.emitWithAck('match:load', { matchId: first!, clientCmdId: cmdId() });
+    expect(
+      await op.c.emitWithAck('match:dequeue', { matchId: first!, clientCmdId: cmdId() }),
+    ).toMatchObject({ ok: false });
+  });
+});

@@ -8,9 +8,13 @@ import {
 } from '@kendo/shared';
 import type { Server, Socket } from 'socket.io';
 import type { z } from 'zod';
+import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
+import { matches as matchesTable } from '../db/schema.js';
+import { HttpError } from '../http/errors.js';
 import { pinMatches } from '../http/admin-routes.js';
 import { courtSnapshot, findCourtByNumber } from '../services/court-queries.js';
+import type { AdminService } from '../services/admin-service.js';
 import type { MatchService } from '../services/match-service.js';
 
 interface SocketData {
@@ -64,6 +68,7 @@ export function registerSockets(
   matches: MatchService,
   log: Logger,
   adminPin: string | null,
+  admin: Pick<AdminService, 'assignCourt'>,
 ): void {
   io.on('connection', (socket: IoSocket) => {
     socket.on('time:ping', (_clientSendMs, ack) => {
@@ -139,6 +144,35 @@ export function registerSockets(
         const parsed = operatorCommandSchema.safeParse(input);
         if (!parsed.success) return validationError(parsed.error);
         return matches.execute(court.data, parsed.data);
+      }),
+    );
+
+    socket.on(
+      'match:dequeue',
+      handler(log, (input) => {
+        const court = operatorCourt();
+        if (!court.ok) return court;
+        const parsed = loadMatchCommandSchema.safeParse(input);
+        if (!parsed.success) return validationError(parsed.error);
+        const m = db
+          .select({ courtId: matchesTable.courtId })
+          .from(matchesTable)
+          .where(eq(matchesTable.id, parsed.data.matchId))
+          .get();
+        if (!m || m.courtId !== court.data) {
+          return {
+            ok: false,
+            error: { code: 'WRONG_MATCH', message: "That match is not in this court's queue" },
+          };
+        }
+        try {
+          admin.assignCourt(parsed.data.matchId, { courtId: null });
+        } catch (e) {
+          if (e instanceof HttpError)
+            return { ok: false, error: { code: 'WRONG_MATCH', message: e.message } };
+          throw e;
+        }
+        return { ok: true, data: undefined };
       }),
     );
   });

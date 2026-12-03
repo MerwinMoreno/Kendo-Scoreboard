@@ -119,6 +119,7 @@ export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
           queue={snapshot.queue}
           disabled={disabled}
           onLoad={(id) => void run((c) => c.loadMatch(id))}
+          onRemove={(id) => run((c) => c.dequeueMatch(id))}
         />
       )}
 
@@ -365,12 +366,16 @@ function QueuePanel({
   queue,
   disabled,
   onLoad,
+  onRemove,
 }: {
   finished: MatchView | null;
   queue: MatchSummary[];
   disabled: boolean;
   onLoad: (matchId: number) => void;
+  onRemove: (matchId: number) => Promise<boolean>;
 }) {
+  // The match waiting for a second tap to confirm removal.
+  const [confirming, setConfirming] = useState<number | null>(null);
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       {finished && (
@@ -385,7 +390,10 @@ function QueuePanel({
       )}
       <ol className="flex flex-col gap-3">
         {queue.map((m, i) => (
-          <li key={m.id} className="flex items-center gap-4 rounded-2xl bg-neutral-900 p-4">
+          <li
+            key={m.id}
+            className="flex flex-wrap items-center gap-4 rounded-2xl bg-neutral-900 p-4"
+          >
             <div className="min-w-0 flex-1">
               <p className="text-sm text-neutral-400">
                 {m.matchNumber !== null && `Match ${m.matchNumber}`}
@@ -398,10 +406,34 @@ function QueuePanel({
                 <span className="font-semibold">{m.white?.name ?? 'TBD'}</span>
               </p>
             </div>
-            {i === 0 && (
-              <BigButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
-                Load
-              </BigButton>
+            {confirming === m.id ? (
+              <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                <span className="text-amber-300">Remove it from this court's queue?</span>
+                <SmallButton disabled={disabled} onClick={() => setConfirming(null)}>
+                  Keep
+                </SmallButton>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={async () => {
+                    if (await onRemove(m.id)) setConfirming(null);
+                  }}
+                  className="min-h-12 rounded-lg bg-red-700 px-3 text-lg font-semibold active:bg-red-600 disabled:opacity-40"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <>
+                <SmallButton disabled={disabled} onClick={() => setConfirming(m.id)}>
+                  Remove…
+                </SmallButton>
+                {i === 0 && (
+                  <BigButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
+                    Load
+                  </BigButton>
+                )}
+              </>
             )}
           </li>
         ))}
