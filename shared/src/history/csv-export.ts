@@ -1,6 +1,6 @@
 import { courtLetter } from '../domain/types.js';
 import { RESULT_LABELS } from '../realtime/labels.js';
-import type { MatchHistoryDto } from './history.js';
+import { formatSideScore, type MatchHistoryDto } from './history.js';
 
 const STATUS_LABELS = {
   scheduled: 'Waiting',
@@ -67,8 +67,8 @@ export function historyCsv(matches: readonly MatchHistoryDto[]): string {
       STATUS_LABELS[m.status],
       winner?.name,
       m.status === 'completed' && m.resultType ? RESULT_LABELS[m.resultType] : '',
-      m.score?.red.join(' '),
-      m.score?.white.join(' '),
+      m.score ? formatSideScore(m.score, 'red') : '',
+      m.score ? formatSideScore(m.score, 'white') : '',
       m.score?.hansoku.red,
       m.score?.hansoku.white,
       m.score ? (m.score.encho ? 'Yes' : 'No') : '',

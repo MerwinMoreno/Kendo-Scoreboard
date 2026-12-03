@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MatchHarness } from '../reducer/test-harness.js';
-import { describeEvents, formatScore, scoreSummary } from './history.js';
+import { describeEvents, formatScore, scoreMarks, scoreSummary } from './history.js';
 
 const ctx = {
   red: { entryId: 1, playerId: 1, teamId: null, name: 'Kenji', dojo: 'Metro Ken' },
@@ -22,8 +22,27 @@ describe('scoreSummary', () => {
       white: ['H'],
       hansoku: { red: 2, white: 0 },
       encho: false,
+      firstSide: 'red',
     });
-    expect(formatScore(s)).toBe('M K – H');
+    // Red's men was the match's first point, so it alone is circled.
+    expect(formatScore(s)).toBe('Ⓜ K – H');
+  });
+
+  it('circles the first point whichever side scored it', () => {
+    const h = new MatchHarness();
+    h.ok({ type: 'score', side: 'white', technique: 'kote' });
+    h.ok({ type: 'score', side: 'red', technique: 'men' });
+    const s = scoreSummary(h.state)!;
+    expect(s.firstSide).toBe('white');
+    expect(scoreMarks(s, 'white')).toEqual([{ symbol: 'K', first: true }]);
+    expect(scoreMarks(s, 'red')).toEqual([{ symbol: 'M', first: false }]);
+    expect(formatScore(s)).toBe('M – Ⓚ');
+  });
+
+  it('leaves summaries from before first-point tracking uncircled', () => {
+    expect(
+      formatScore({ red: ['M'], white: ['D'], hansoku: { red: 0, white: 0 }, encho: false }),
+    ).toBe('M – D');
   });
 
   it('marks encho and shows empty sides', () => {
@@ -33,7 +52,7 @@ describe('scoreSummary', () => {
     h.ok({ type: 'expireTimer' });
     h.ok({ type: 'startEncho' });
     h.ok({ type: 'score', side: 'white', technique: 'do' });
-    expect(formatScore(scoreSummary(h.state))).toBe('· – D (encho)');
+    expect(formatScore(scoreSummary(h.state))).toBe('· – Ⓓ (encho)');
   });
 });
 

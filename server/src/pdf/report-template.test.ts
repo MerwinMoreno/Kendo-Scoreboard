@@ -1,6 +1,6 @@
 import { DEFAULT_RULES, type BracketDto, type MatchHistoryDto } from '@kendo/shared';
 import { describe, expect, it } from 'vitest';
-import { bracketStandings, pageSize, renderDivisionReport } from './report-template.js';
+import { bracketStandings, pageSize, renderDivisionReport, scoreHtml } from './report-template.js';
 
 const person = (id: number, name: string) => ({
   entryId: id,
@@ -145,7 +145,26 @@ describe('renderDivisionReport', () => {
     expect(html).toContain('class="bracket"');
     expect(html).toContain('>Semi-final<');
     expect(html).toContain('>Final<');
-    expect(html).toContain('M M – ·');
+    expect(html).toContain(
+      '<span class="pt">M</span><span class="pt">M</span><span class="sep">–</span><span class="pt">·</span>',
+    );
     expect(html).toContain('Not played');
+  });
+});
+
+describe('scoreHtml', () => {
+  it('circles only the first point of the match', () => {
+    const html = scoreHtml({
+      red: ['K'],
+      white: ['M', 'D'],
+      hansoku: { red: 0, white: 0 },
+      encho: true,
+      firstSide: 'white',
+    });
+    expect(html.match(/class="pt first"/g)).toHaveLength(1);
+    expect(html).toContain('<span class="pt first">M</span><span class="pt">D</span>');
+    expect(html).toContain('<span class="pt">K</span>');
+    expect(html).toContain('(encho)');
+    expect(scoreHtml(null)).toBe('');
   });
 });

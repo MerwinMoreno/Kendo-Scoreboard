@@ -1,11 +1,13 @@
 import {
   RESULT_LABELS,
   formatClock,
-  formatScore,
+  scoreMarks,
   type BracketDto,
   type CompetitorInfo,
   type MatchHistoryDto,
   type RulesConfig,
+  type ScoreSummary,
+  type Side,
 } from '@kendo/shared';
 
 export interface DivisionReport {
@@ -99,18 +101,34 @@ function bracketHtml(bracket: BracketDto, byId: Map<number, MatchHistoryDto>): s
           const won = m.status === 'completed' && m.winnerSide === side && !bye;
           return `<div class="line ${side}${won ? ' won' : ''}">${name(m[side], bye ? 'bye' : 'TBD')}</div>`;
         };
+        // Already-escaped HTML pieces: the match number and the score marks.
         const meta = bye
           ? 'bye'
-          : [m.matchNumber !== null ? `#${m.matchNumber}` : '', full ? formatScore(full.score) : '']
+          : [m.matchNumber !== null ? `#${m.matchNumber}` : '', full ? scoreHtml(full.score) : '']
               .filter(Boolean)
               .join(' · ');
         return `<div class="cell" style="grid-column:${col + 1};grid-row:${2 + (m.slot ?? 0) * span} / span ${span}">
-          <div class="match${bye ? ' bye' : ''}"><div class="meta">${esc(meta)}</div>${line('red')}${line('white')}</div>
+          <div class="match${bye ? ' bye' : ''}"><div class="meta">${meta}</div>${line('red')}${line('white')}</div>
         </div>`;
       });
     })
     .join('');
   return `<section class="bracket" style="grid-template-columns:repeat(${bracket.rounds.length},1fr);grid-template-rows:auto repeat(${rows},1fr)">${headers}${cells}</section>`;
+}
+
+/** Score marks as HTML: the match's first point circled, as on the scoreboard. */
+export function scoreHtml(score: ScoreSummary | null): string {
+  if (!score) return '';
+  const side = (s: Side) => {
+    const marks = scoreMarks(score, s);
+    if (marks.length === 0) return '<span class="pt">·</span>';
+    return marks
+      .map((m) => `<span class="pt${m.first ? ' first' : ''}">${esc(m.symbol)}</span>`)
+      .join('');
+  };
+  return `${side('red')}<span class="sep">–</span>${side('white')}${
+    score.encho ? ' <span class="encho">(encho)</span>' : ''
+  }`;
 }
 
 function resultsTable(matches: MatchHistoryDto[]): string {
@@ -131,7 +149,7 @@ function resultsTable(matches: MatchHistoryDto[]): string {
         <td><span class="dot white"></span>${name(m.white, 'TBD')}</td>
         <td class="win">${w ? esc(w.name) : ''}</td>
         <td>${status}</td>
-        <td class="score">${esc(formatScore(m.score))}</td>
+        <td class="score">${scoreHtml(m.score)}</td>
       </tr>`;
     })
     .join('');
@@ -197,6 +215,10 @@ export function renderDivisionReport(r: DivisionReport): string {
   .num { font-variant-numeric: tabular-nums; }
   .win { font-weight: 700; }
   .score { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pt { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; height: 1.5em; border: .25mm solid transparent; border-radius: 50%; }
+  .pt.first { border-color: currentColor; }
+  .sep { margin: 0 .2em; }
+  .encho { font-size: .85em; color: #666; }
   .dot { display: inline-block; width: 2.2mm; height: 2.2mm; border-radius: 50%; margin-right: 1.5mm; vertical-align: middle; border: .2mm solid #999; }
   .dot.red { background: #c8102e; border-color: #c8102e; }
   .dot.white { background: #fff; }

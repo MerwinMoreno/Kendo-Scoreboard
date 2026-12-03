@@ -1,7 +1,6 @@
 import {
   courtLetter,
   RESULT_LABELS,
-  formatScore,
   sideName,
   type MatchHistoryDto,
   type MatchLogDto,
@@ -9,6 +8,7 @@ import {
 } from '@kendo/shared';
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
+import { ScoreMarks } from './ScoreMarks.js';
 import { Empty, ErrorText, Modal, useAction } from './ui.js';
 
 export const timeOfDay = (ms: number) =>
@@ -62,7 +62,9 @@ export function MatchLogDialog({
           <p>
             {resultText(m)}
             {m.score && (
-              <span className="ml-2 font-mono text-neutral-300">{formatScore(m.score)}</span>
+              <span className="ml-2 text-neutral-300">
+                <ScoreMarks score={m.score} />
+              </span>
             )}
           </p>
         </div>
@@ -137,7 +139,12 @@ export function PlayerHistoryDialog({
                       <span className="block truncate text-xs text-neutral-400">
                         {m.divisionName}
                         {m.roundLabel && ` · ${m.roundLabel}`}
-                        {m.score && ` · ${formatScore(m.score)}`}
+                        {m.score && (
+                          <>
+                            {' · '}
+                            <ScoreMarks score={m.score} />
+                          </>
+                        )}
                       </span>
                     </span>
                     <span

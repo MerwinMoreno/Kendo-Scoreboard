@@ -30,7 +30,13 @@ const base: MatchHistoryDto = {
   nextMatchId: null,
   loserNextMatchId: null,
   from: { red: null, white: null },
-  score: { red: ['M', 'K'], white: ['D'], hansoku: { red: 0, white: 2 }, encho: true },
+  score: {
+    red: ['M', 'K'],
+    white: ['D'],
+    hansoku: { red: 0, white: 2 },
+    encho: true,
+    firstSide: 'red',
+  },
 };
 
 describe('csvCell', () => {
@@ -81,7 +87,7 @@ describe('historyCsv', () => {
       'Finished',
       'Tanaka, Kenji',
       'Encho',
-      'M K',
+      'Ⓜ K', // the match's first point is circled
       'D',
       '0',
       '2',

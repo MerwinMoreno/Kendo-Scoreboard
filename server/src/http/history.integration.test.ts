@@ -133,7 +133,10 @@ describe('division report', () => {
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toContain('text/html');
     expect(r.body).toContain('Metro Ken Cup');
-    expect(r.body).toContain('M M – ·');
+    // Two men by red; the first is circled.
+    expect(r.body).toContain(
+      '<span class="pt first">M</span><span class="pt">M</span><span class="sep">–</span>',
+    );
   });
 
   it('explains when no browser is available for PDFs', async () => {
