@@ -98,38 +98,31 @@ function DivisionTeams({
           />
           <RosterPaste division={division} labels={labels} />
         </div>
-        <Card title={`${division.name}: teams (${teams.length})`}>
+        <Card
+          title={
+            <span className="flex items-center gap-2">
+              Teams
+              <Badge>{teams.length}</Badge>
+            </span>
+          }
+          subtitle={`${division.name} · ${labels.length}-person teams`}
+        >
           {teams.length === 0 ? (
             <Empty>No teams yet. Add one, or import rosters from a CSV file.</Empty>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-neutral-400">
-                  <tr>
-                    <th className="py-1 pr-3">Team</th>
-                    {labels.map((p) => (
-                      <th key={p} className="pr-3">
-                        {p}
-                      </th>
-                    ))}
-                    <th />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-800">
-                  {teams.map((t) => (
-                    <TeamRow
-                      key={t.id}
-                      team={t}
-                      size={labels.length}
-                      editing={t.id === editingId}
-                      onEdit={() => {
-                        setEditingId(t.id);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  ))}
-                </tbody>
-              </table>
+            <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+              {teams.map((t) => (
+                <TeamCard
+                  key={t.id}
+                  team={t}
+                  labels={labels}
+                  editing={t.id === editingId}
+                  onEdit={() => {
+                    setEditingId(t.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              ))}
             </div>
           )}
         </Card>
@@ -327,55 +320,87 @@ function CreatePool({
   );
 }
 
-function TeamRow({
+/** One team: its name, how far it has got, and its line-up from senpo to taisho. */
+function TeamCard({
   team,
-  size,
+  labels,
   editing,
   onEdit,
 }: {
   team: TeamDto;
-  size: number;
+  labels: string[];
   editing: boolean;
   onEdit: () => void;
 }) {
   const del = useAction();
+  const filled = team.members.length;
   return (
-    <tr className={`align-top ${editing ? 'bg-emerald-900/20' : ''}`}>
-      <td className="py-2 pr-3 font-semibold whitespace-nowrap">{team.name}</td>
-      {Array.from({ length: size }, (_, i) => {
-        const m = team.members.find((x) => x.position === i);
-        return (
-          <td key={i} className="py-2 pr-3">
-            {m ? (
-              <>
-                <span className="block">{m.name}</span>
-                {m.rank && <span className="block text-xs text-neutral-400">{m.rank}</span>}
-              </>
-            ) : (
-              <span className="text-neutral-500">empty</span>
+    <article
+      className={`flex flex-col rounded-xl border bg-neutral-950/40 ${
+        editing ? 'border-emerald-500/60 ring-1 ring-emerald-500/30' : 'border-neutral-800'
+      }`}
+    >
+      <header className="flex items-center justify-between gap-2 border-b border-neutral-800 py-2 pr-2 pl-4">
+        <div className="min-w-0">
+          <h3 className="truncate font-semibold text-white">{team.name}</h3>
+          <div className="flex flex-wrap gap-1.5 empty:hidden [&:not(:empty)]:mt-1">
+            {editing && <Badge tone="green">Editing</Badge>}
+            {filled < labels.length && (
+              <Badge tone="amber">
+                {filled} of {labels.length} players
+              </Badge>
             )}
-          </td>
-        );
-      })}
-      <td className="py-2 text-right whitespace-nowrap">
-        <ErrorText error={del.error} />
-        <Button size="sm" tone="ghost" disabled={editing} onClick={onEdit}>
-          Edit
-        </Button>
-        <Button
-          size="sm"
-          tone="ghost"
-          disabled={del.pending || team.matchCount > 0}
-          title={team.matchCount > 0 ? 'Has matches' : `Delete ${team.name}`}
-          onClick={() =>
-            window.confirm(`Delete ${team.name}?`) &&
-            del.run(() => api('DELETE', `/api/teams/${team.id}`))
-          }
-        >
-          Delete
-        </Button>
-      </td>
-    </tr>
+            {team.matchCount > 0 && (
+              <Badge tone="sky">
+                {team.finishedCount} of {team.matchCount} matches played
+              </Badge>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <Button size="sm" tone="ghost" disabled={editing} onClick={onEdit}>
+            Edit
+          </Button>
+          <Button
+            size="sm"
+            tone="ghost"
+            disabled={del.pending || team.matchCount > 0}
+            title={team.matchCount > 0 ? `${team.name} is in a match` : `Delete ${team.name}`}
+            onClick={() =>
+              window.confirm(`Delete ${team.name}?`) &&
+              del.run(() => api('DELETE', `/api/teams/${team.id}`))
+            }
+          >
+            Delete
+          </Button>
+        </div>
+      </header>
+      <ol className="flex flex-col gap-0.5 px-4 py-2.5 text-sm">
+        {labels.map((label, i) => {
+          const m = team.members.find((x) => x.position === i);
+          return (
+            <li key={label} className="flex items-baseline gap-3 py-0.5">
+              <span className="w-16 shrink-0 text-xs font-medium tracking-wide text-neutral-500 uppercase">
+                {label}
+              </span>
+              {m ? (
+                <span className="min-w-0 flex-1 truncate">
+                  {m.name}
+                  {m.rank && <span className="ml-1.5 text-xs text-neutral-400">{m.rank}</span>}
+                </span>
+              ) : (
+                <span className="text-neutral-600 italic">Empty</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {del.error && (
+        <div className="px-4 pb-3">
+          <ErrorText error={del.error} />
+        </div>
+      )}
+    </article>
   );
 }
 
