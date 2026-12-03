@@ -457,6 +457,54 @@ describe('team divisions', () => {
     ]);
   });
 
+  it('builds a team from picked players and edits it', async () => {
+    await start();
+    const div = await teamDivision();
+    const add = (name: string) =>
+      ok<PlayerDto>('POST', '/api/players', { name, dojo: 'Metro Ken' });
+    const [a, b, c] = [await add('Ana'), await add('Ben'), await add('Cora')];
+
+    const team = await ok<TeamDto>('POST', '/api/teams', {
+      divisionId: div.id,
+      name: 'Metro Ken A',
+      playerIds: [b.id, a.id],
+    });
+    expect(team.members.map((m) => [m.position, m.name])).toEqual([
+      [0, 'Ben'],
+      [1, 'Ana'],
+    ]);
+
+    // Names are unique within the division.
+    const dup = await api('POST', '/api/teams', {
+      divisionId: div.id,
+      name: 'metro ken a',
+      playerIds: [c.id],
+    });
+    expect(dup.body).toMatchObject({ ok: false, error: { code: 'TEAM_EXISTS' } });
+
+    // Editing renames the team and replaces its line-up.
+    const edited = await ok<TeamDto>('POST', '/api/teams', {
+      divisionId: div.id,
+      teamId: team.id,
+      name: 'Metro Ken Red',
+      playerIds: [c.id, a.id, b.id],
+    });
+    expect(edited.id).toBe(team.id);
+    expect(edited.name).toBe('Metro Ken Red');
+    expect(edited.members.map((m) => m.name)).toEqual(['Cora', 'Ana', 'Ben']);
+    expect(await ok<TeamDto[]>('GET', '/api/teams')).toHaveLength(1);
+
+    // Bad picks are refused: the same player twice, too many, or an unknown player.
+    for (const playerIds of [
+      [a.id, a.id],
+      [a.id, b.id, c.id, a.id + 100, b.id + 100, 999],
+      [999],
+    ]) {
+      const bad = await api('POST', '/api/teams', { divisionId: div.id, name: 'X', playerIds });
+      expect(bad.body.ok).toBe(false);
+    }
+  });
+
   it('protects team members and keeps individual-only features out of team divisions', async () => {
     await start();
     const div = await teamDivision();

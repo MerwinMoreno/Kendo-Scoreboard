@@ -6,26 +6,38 @@ import {
   type AdminMatchDto,
   type CourtInfo,
   type DivisionDto,
+  type PlayerDto,
   type TeamDto,
   type TeamRosterPreviewDto,
   type TeamRosterResultDto,
 } from '@kendo/shared';
 import { useMemo, useState } from 'react';
 import { api } from './api.js';
+import { downloadText, safeFileName } from './download.js';
+import { TeamBuilder } from './TeamBuilder.js';
 import { Badge, Button, Card, Empty, ErrorText, Field, inputClass, useAction } from './ui.js';
 
 const EXAMPLE = '1\tAna Reyes (1st Kyu)\tBen Cruz (1st Dan)\t…';
+
+/** Byte-order mark, so Excel opens the template's names as UTF-8. */
+const BOM = String.fromCharCode(0xfeff);
+
+/** An example row for the CSV template: "Team 1,Player 1 (1st Dan),…". */
+const templateRow = (size: number) =>
+  ['Team 1', ...Array.from({ length: size }, (_, i) => `Player ${i + 1} (1st Dan)`)].join(',');
 
 const memberText = (m: { name: string; rank: string | null } | null | undefined) =>
   m ? `${m.name}${m.rank ? ` (${m.rank})` : ''}` : '';
 
 export function TeamsTab({
   divisions,
+  players,
   teams,
   matches,
   courts,
 }: {
   divisions: DivisionDto[];
+  players: PlayerDto[];
   teams: TeamDto[];
   matches: AdminMatchDto[];
   courts: CourtInfo[];
@@ -45,6 +57,7 @@ export function TeamsTab({
         <DivisionTeams
           key={d.id}
           division={d}
+          players={players}
           teams={teams.filter((t) => t.divisionId === d.id)}
           matches={matches.filter((m) => m.divisionId === d.id && m.pool !== null)}
           courts={courts}
@@ -56,23 +69,38 @@ export function TeamsTab({
 
 function DivisionTeams({
   division,
+  players,
   teams,
   matches,
   courts,
 }: {
   division: DivisionDto;
+  players: PlayerDto[];
   teams: TeamDto[];
   matches: AdminMatchDto[];
   courts: CourtInfo[];
 }) {
   const labels = teamPositions(division.teamSize).map(positionLabel);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const editing = teams.find((t) => t.id === editingId) ?? null;
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-4 lg:grid-cols-[minmax(18rem,28rem)_1fr]">
-        <RosterPaste division={division} labels={labels} />
+        <div className="flex flex-col gap-4">
+          <TeamBuilder
+            key={editing?.id ?? 'new'}
+            division={division}
+            labels={labels}
+            players={players}
+            teams={teams}
+            editing={editing}
+            onDone={() => setEditingId(null)}
+          />
+          <RosterPaste division={division} labels={labels} />
+        </div>
         <Card title={`${division.name}: teams (${teams.length})`}>
           {teams.length === 0 ? (
-            <Empty>No teams yet. Paste the roster to add them.</Empty>
+            <Empty>No teams yet. Add one, or import rosters from a CSV file.</Empty>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -89,7 +117,16 @@ function DivisionTeams({
                 </thead>
                 <tbody className="divide-y divide-neutral-800">
                   {teams.map((t) => (
-                    <TeamRow key={t.id} team={t} size={labels.length} />
+                    <TeamRow
+                      key={t.id}
+                      team={t}
+                      size={labels.length}
+                      editing={t.id === editingId}
+                      onEdit={() => {
+                        setEditingId(t.id);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -290,10 +327,20 @@ function CreatePool({
   );
 }
 
-function TeamRow({ team, size }: { team: TeamDto; size: number }) {
+function TeamRow({
+  team,
+  size,
+  editing,
+  onEdit,
+}: {
+  team: TeamDto;
+  size: number;
+  editing: boolean;
+  onEdit: () => void;
+}) {
   const del = useAction();
   return (
-    <tr className="align-top">
+    <tr className={`align-top ${editing ? 'bg-emerald-900/20' : ''}`}>
       <td className="py-2 pr-3 font-semibold whitespace-nowrap">{team.name}</td>
       {Array.from({ length: size }, (_, i) => {
         const m = team.members.find((x) => x.position === i);
@@ -310,8 +357,11 @@ function TeamRow({ team, size }: { team: TeamDto; size: number }) {
           </td>
         );
       })}
-      <td className="py-2 text-right">
+      <td className="py-2 text-right whitespace-nowrap">
         <ErrorText error={del.error} />
+        <Button size="sm" tone="ghost" disabled={editing} onClick={onEdit}>
+          Edit
+        </Button>
         <Button
           size="sm"
           tone="ghost"
@@ -344,10 +394,37 @@ function RosterPaste({ division, labels }: { division: DivisionDto; labels: stri
 
   return (
     <Card
-      title="Paste team roster"
-      subtitle={`Copy the rows from the roster sheet: Team, ${labels.join(', ')}. Pasting a team again replaces its roster.`}
+      title="Import many teams (CSV)"
+      subtitle={`One team per row: Team, ${labels.join(', ')}. Choose a CSV file or paste rows from a spreadsheet. A team already listed gets its roster replaced; new player names are registered.`}
     >
       <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="file"
+            accept=".csv,.tsv,.txt,text/csv"
+            aria-label="Choose CSV file"
+            className="min-w-0 flex-1 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-neutral-700 file:px-3 file:py-2 file:text-white"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setText(await file.text());
+              reset();
+              e.target.value = '';
+            }}
+          />
+          <Button
+            size="sm"
+            tone="ghost"
+            onClick={() =>
+              downloadText(
+                `${safeFileName(division.name)} - team roster template.csv`,
+                `${BOM}Team,${labels.join(',')}\r\n${templateRow(labels.length)}\r\n`,
+              )
+            }
+          >
+            Download template
+          </Button>
+        </div>
         <Field
           label="Name for numbered teams"
           hint={`\u201c1\u201d becomes \u201c${prefix.trim() || 'Team'} 1\u201d`}

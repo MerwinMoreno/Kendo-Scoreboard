@@ -1,6 +1,7 @@
 import {
   parseTeamRoster,
   playerKey,
+  saveTeamSchema,
   teamRosterSchema,
   type RosterMember,
   type TeamDto,
@@ -124,6 +125,53 @@ export class TeamService {
     });
     this.onChanged();
     return result;
+  }
+
+  /** Create a team, or rename and re-pick an existing one, from registered players. */
+  saveTeam(raw: unknown): TeamDto {
+    const input = parse(saveTeamSchema, raw);
+    const division = this.requireTeamDivision(input.divisionId);
+    const size = teamSizeOf(division);
+    if (input.playerIds.length > size) {
+      throw new HttpError(400, 'VALIDATION', `${division.name} teams have ${size} players at most`);
+    }
+    const found = this.db
+      .select({ id: players.id })
+      .from(players)
+      .where(
+        and(inArray(players.id, input.playerIds), eq(players.tournamentId, division.tournamentId)),
+      )
+      .all();
+    if (found.length !== input.playerIds.length) throw notFound('Player');
+    const sameName = this.teamIdsByName(this.db, division.id).get(input.name.toLowerCase());
+    if (sameName !== undefined && sameName !== input.teamId) {
+      throw conflict('TEAM_EXISTS', `${input.name} already exists in ${division.name}`);
+    }
+    if (input.teamId !== undefined) {
+      const team = this.db.select().from(teams).where(eq(teams.id, input.teamId)).get();
+      if (!team || team.divisionId !== division.id) throw notFound('Team');
+    }
+    const teamId = this.db.transaction((tx) => {
+      let id = input.teamId;
+      if (id === undefined) {
+        id = tx
+          .insert(teams)
+          .values({ divisionId: division.id, name: input.name })
+          .returning()
+          .get().id;
+      } else {
+        tx.update(teams).set({ name: input.name }).where(eq(teams.id, id)).run();
+        tx.delete(teamMembers).where(eq(teamMembers.teamId, id)).run();
+      }
+      for (const [position, playerId] of input.playerIds.entries()) {
+        tx.insert(teamMembers).values({ teamId: id, playerId, position }).run();
+      }
+      return id;
+    });
+    this.onChanged();
+    const saved = this.listTeams(division.tournamentId).find((t) => t.id === teamId);
+    if (!saved) throw notFound('Team');
+    return saved;
   }
 
   deleteTeam(id: number): void {

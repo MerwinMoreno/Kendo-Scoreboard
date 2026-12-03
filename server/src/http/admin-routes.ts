@@ -138,6 +138,7 @@ export function registerAdminRoutes(
   app.get('/api/teams', async (req) => ok(teams.listTeams(tournamentOf(req))));
   app.post('/api/teams/roster/preview', async (req) => ok(teams.previewRoster(req.body)));
   app.post('/api/teams/roster/commit', async (req) => ok(teams.commitRoster(req.body)));
+  app.post('/api/teams', async (req) => ok(teams.saveTeam(req.body)));
   app.delete('/api/teams/:id', async (req) => {
     teams.deleteTeam(idOf(req));
     return ok(null);

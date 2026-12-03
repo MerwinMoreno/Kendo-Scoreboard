@@ -285,6 +285,7 @@ function Admin() {
               ) : tab === 'teams' ? (
                 <TeamsTab
                   divisions={data.divisions}
+                  players={data.players}
                   teams={data.teams}
                   matches={data.matches}
                   courts={t.courts}
