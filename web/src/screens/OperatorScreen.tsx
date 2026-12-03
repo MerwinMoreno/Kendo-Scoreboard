@@ -393,51 +393,66 @@ function QueuePanel({
       )}
       <ol className="flex flex-col gap-3">
         {queue.map((m, i) => (
-          <li
-            key={m.id}
-            className="flex flex-wrap items-center gap-4 rounded-2xl bg-neutral-900 p-4"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-neutral-400">
-                {m.matchNumber !== null && `Match ${m.matchNumber}`}
-                {m.divisionName && ` · ${m.divisionName}`}
-                {m.roundLabel && ` · ${m.roundLabel}`}
-              </p>
-              <p className="truncate text-lg">
-                <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>
-                <span className="text-neutral-500"> vs </span>
-                <span className="font-semibold">{m.white?.name ?? 'TBD'}</span>
-              </p>
-              {m.lineup && <QueueLineup lineup={m.lineup} />}
-            </div>
-            {confirming === m.id ? (
-              <div className="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
-                <span className="text-lg text-amber-300">Remove from this court?</span>
-                <QueueButton tone="neutral" disabled={disabled} onClick={() => setConfirming(null)}>
-                  Keep
-                </QueueButton>
-                <QueueButton
-                  tone="stop"
-                  disabled={disabled}
-                  onClick={async () => {
-                    if (await onRemove(m.id)) setConfirming(null);
-                  }}
-                >
-                  Remove
-                </QueueButton>
-              </div>
-            ) : (
-              // Remove… always sits in the right-hand column so the rows line up.
-              <div className="flex gap-3">
-                {i === 0 && (
-                  <QueueButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
-                    Load
-                  </QueueButton>
+          <li key={m.id} className="flex flex-col gap-3 rounded-2xl bg-neutral-900 p-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-neutral-400">
+                  {m.matchNumber !== null && `Match ${m.matchNumber}`}
+                  {m.divisionName && ` · ${m.divisionName}`}
+                  {m.roundLabel && ` · ${m.roundLabel}`}
+                </p>
+                {!m.lineup && (
+                  <p className="truncate text-lg">
+                    <span className="font-semibold text-red-400">{m.red?.name ?? 'TBD'}</span>
+                    <span className="text-neutral-500"> vs </span>
+                    <span className="font-semibold">{m.white?.name ?? 'TBD'}</span>
+                  </p>
                 )}
-                <QueueButton tone="neutral" disabled={disabled} onClick={() => setConfirming(m.id)}>
-                  Remove…
-                </QueueButton>
               </div>
+              {confirming === m.id ? (
+                <div className="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+                  <span className="text-lg text-amber-300">Remove from this court?</span>
+                  <QueueButton
+                    tone="neutral"
+                    disabled={disabled}
+                    onClick={() => setConfirming(null)}
+                  >
+                    Keep
+                  </QueueButton>
+                  <QueueButton
+                    tone="stop"
+                    disabled={disabled}
+                    onClick={async () => {
+                      if (await onRemove(m.id)) setConfirming(null);
+                    }}
+                  >
+                    Remove
+                  </QueueButton>
+                </div>
+              ) : (
+                // Remove… always sits in the right-hand column so the rows line up.
+                <div className="flex gap-3">
+                  {i === 0 && (
+                    <QueueButton tone="go" disabled={disabled} onClick={() => onLoad(m.id)}>
+                      Load
+                    </QueueButton>
+                  )}
+                  <QueueButton
+                    tone="neutral"
+                    disabled={disabled}
+                    onClick={() => setConfirming(m.id)}
+                  >
+                    Remove…
+                  </QueueButton>
+                </div>
+              )}
+            </div>
+            {m.lineup && (
+              <QueueLineup
+                lineup={m.lineup}
+                red={m.red?.name ?? 'TBD'}
+                white={m.white?.name ?? 'TBD'}
+              />
             )}
           </li>
         ))}
@@ -446,25 +461,31 @@ function QueuePanel({
   );
 }
 
-/** A queued team match's line-up: each position with the red and white player. */
-function QueueLineup({ lineup }: { lineup: Lineup }) {
+/** A queued team match's line-up, read across like the scoreboard: red · position · white. */
+function QueueLineup({ lineup, red, white }: { lineup: Lineup; red: string; white: string }) {
   const size = Math.max(lineup.red.length, lineup.white.length) === 3 ? 3 : 5;
   const name = (p: Lineup[Side][number] | undefined) =>
     p ? p.name : <span className="text-neutral-600 italic">Empty</span>;
   return (
-    <table className="mt-2 w-full max-w-lg text-sm">
-      <tbody>
-        {teamPositions(size).map((pos, i) => (
-          <tr key={pos} className="border-t border-neutral-800">
-            <td className="w-20 py-1 pr-3 text-xs font-medium tracking-wide text-neutral-500 uppercase">
-              {positionLabel(pos)}
-            </td>
-            <td className="w-1/2 truncate py-1 pr-3 text-red-300">{name(lineup.red[i])}</td>
-            <td className="w-1/2 truncate py-1">{name(lineup.white[i])}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="overflow-hidden rounded-xl border border-neutral-800">
+      <div className="grid grid-cols-[1fr_6.5rem_1fr] items-center text-lg font-bold">
+        <span className="truncate bg-red-950/50 px-4 py-2 text-right text-red-300">{red}</span>
+        <span className="text-center text-sm font-normal text-neutral-500">vs</span>
+        <span className="truncate bg-neutral-800/70 px-4 py-2">{white}</span>
+      </div>
+      {teamPositions(size).map((pos, i) => (
+        <div
+          key={pos}
+          className="grid grid-cols-[1fr_6.5rem_1fr] items-center border-t border-neutral-800 text-base"
+        >
+          <span className="truncate px-4 py-1.5 text-right">{name(lineup.red[i])}</span>
+          <span className="text-center text-xs font-medium tracking-widest text-neutral-500 uppercase">
+            {positionLabel(pos)}
+          </span>
+          <span className="truncate px-4 py-1.5">{name(lineup.white[i])}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
