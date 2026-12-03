@@ -538,7 +538,7 @@ function LineupStrip({ view, team }: { view: MatchView; team: TeamView }) {
             <li
               key={row.index}
               className={`min-w-20 rounded-lg p-1.5 text-center text-xs sm:text-sm ${
-                row.active ? 'bg-amber-400/20 ring-2 ring-amber-400' : 'bg-neutral-800'
+                row.active ? 'bg-amber-400/20 ring-2 ring-amber-400 ring-inset' : 'bg-neutral-800'
               }`}
             >
               <p className="truncate font-bold tracking-wide uppercase opacity-70">{row.label}</p>
