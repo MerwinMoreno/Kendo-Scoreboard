@@ -52,6 +52,11 @@ export const eventPayloadSchemas = {
     /** Team matches: who fights each position, snapshotted when the match is loaded. */
     lineup: lineupSchema.nullable().default(null),
   }),
+  /** The match left the court unfinished and went back to the front of its queue; its scores are cleared. */
+  match_unloaded: z.object({
+    by: z.enum(['admin', 'operator']),
+    note: z.string().trim().min(1).max(500),
+  }),
   point_scored: z.object({ side, technique: z.enum(TECHNIQUES) }),
   hansoku_given: z.object({ side }),
   /** Derived: emitted with every Nth hansoku; `causedBySeq` points at that hansoku. */

@@ -34,6 +34,7 @@ export function MatchEditor({ match, onClose }: { match: AdminMatchDto; onClose:
         )}
         {match.status === 'in_progress' && ' · on court now'}
       </p>
+      {match.status === 'in_progress' && <ReturnToQueueForm matchId={match.id} onDone={onClose} />}
       {waiting && match.format === 'team' && match.lineup && (
         <LineupEditor match={match} onDone={onClose} />
       )}
@@ -46,6 +47,44 @@ export function MatchEditor({ match, onClose }: { match: AdminMatchDto; onClose:
         <p className="text-sm text-neutral-400">A result can be set once both players are known.</p>
       )}
     </Modal>
+  );
+}
+
+/** Take a match that is on a court back to the front of its queue; clears its scores. */
+export function ReturnToQueueForm({ matchId, onDone }: { matchId: number; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const save = useAction();
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-neutral-800 p-3">
+      <h3 className="font-semibold">Return to queue</h3>
+      <p className="text-sm text-neutral-400">
+        Takes this match off the court and puts it back at the front of the court's queue. Points,
+        hansoku and time recorded so far are cleared, so it starts fresh when loaded again.
+      </p>
+      <Field label="Reason (required, kept in the match history)">
+        <input
+          className={inputClass}
+          value={reason}
+          placeholder="e.g. Loaded by mistake"
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </Field>
+      <ErrorText error={save.error} />
+      <div>
+        <Button
+          tone="danger"
+          disabled={save.pending || !reason.trim()}
+          onClick={async () => {
+            const ok = await save.run(() =>
+              api('POST', `/api/matches/${matchId}/return-to-queue`, { reason }),
+            );
+            if (ok) onDone();
+          }}
+        >
+          Return to queue
+        </Button>
+      </div>
+    </section>
   );
 }
 

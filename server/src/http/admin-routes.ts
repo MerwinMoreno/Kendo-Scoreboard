@@ -4,6 +4,7 @@ import {
   idParamSchema,
   setLineupSchema,
   setPlayersSchema,
+  returnToQueueSchema,
   setResultSchema,
   tournamentQuerySchema,
   type Ack,
@@ -124,6 +125,10 @@ export function registerAdminRoutes(
     const input = parse(setLineupSchema, req.body);
     unwrap(matches.adminSetLineup(idOf(req), input, input.note));
     return ok(admin.getMatch(idOf(req)));
+  });
+  app.post('/api/matches/:id/return-to-queue', async (req) => {
+    const input = parse(returnToQueueSchema, req.body);
+    return unwrap(matches.adminReturnToQueue(idOf(req), input.reason));
   });
   app.put('/api/matches/:id/result', async (req) => {
     const input = parse(setResultSchema, req.body);

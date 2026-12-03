@@ -242,6 +242,10 @@ export const setResultSchema = z.object({
 });
 export type SetResult = z.input<typeof setResultSchema>;
 
+export const returnToQueueSchema = z.object({
+  reason: z.string().trim().min(1, 'A reason is required').max(500),
+});
+
 export interface EntryDto {
   id: number;
   playerId: number;

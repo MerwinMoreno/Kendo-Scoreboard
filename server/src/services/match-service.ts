@@ -66,6 +66,8 @@ function toMatchCommand(cmd: OperatorCommand): MatchCommand {
       };
     case 'startDaihyosen':
       return { type: 'startDaihyosen', red: cmd.red, white: cmd.white };
+    case 'returnToQueue':
+      return { type: 'unload', by: 'operator', note: cmd.reason };
     case 'startTimer':
     case 'stopTimer':
     case 'undo':
@@ -231,6 +233,16 @@ export class MatchService {
       },
       null,
     );
+  }
+
+  /** Admin: take an unfinished match off its court, back to the front of the queue. Clears its scores. */
+  adminReturnToQueue(matchId: number, reason: string): Ack {
+    const m = this.db.select().from(matches).where(eq(matches.id, matchId)).get();
+    if (!m) return err('MATCH_NOT_FOUND', 'Match not found');
+    if (m.status !== 'in_progress') {
+      return err('WRONG_MATCH', 'Only a match that is on a court can go back to the queue');
+    }
+    return this.apply(matchId, m.courtId, { type: 'unload', by: 'admin', note: reason }, null);
   }
 
   /** Admin: change or swap the competitors of a match that has not been loaded. */
@@ -439,6 +451,15 @@ function syncMatchRow(
       .run();
     tx.update(courts).set({ currentMatchId: matchId }).where(eq(courts.id, courtId)).run();
     normalizeQueue(tx, courtId);
+  }
+  if (events.some((e) => e.type === 'match_unloaded')) {
+    // queuePosition -1 sorts first, so normalizeQueue puts it back at the head as on deck.
+    tx.update(matches)
+      .set({ status: 'scheduled', queuePosition: -1 })
+      .where(eq(matches.id, matchId))
+      .run();
+    tx.update(courts).set({ currentMatchId: null }).where(eq(courts.currentMatchId, matchId)).run();
+    if (courtId !== null) normalizeQueue(tx, courtId);
   }
   const outcome = state.override ?? state.finalOutcome;
   if (state.completed && outcome) {

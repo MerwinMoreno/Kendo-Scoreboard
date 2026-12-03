@@ -49,6 +49,12 @@ export const operatorCommandSchema = z.discriminatedUnion('type', [
     white: z.number().int().min(0).max(9).nullable().default(null),
   }),
   z.object({ ...base, type: z.literal('completeMatch') }),
+  /** Take the unfinished match off the court, back to the front of the queue; clears its scores. */
+  z.object({
+    ...base,
+    type: z.literal('returnToQueue'),
+    reason: z.string().trim().min(1).max(500),
+  }),
 ]);
 
 export type OperatorCommand = z.infer<typeof operatorCommandSchema>;

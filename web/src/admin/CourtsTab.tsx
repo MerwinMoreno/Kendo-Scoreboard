@@ -6,11 +6,13 @@ import {
   type CourtInfo,
   type MatchSummary,
 } from '@kendo/shared';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api } from './api.js';
+import { ReturnToQueueForm } from './MatchEditor.js';
 import { ChevronDownIcon, ChevronUpIcon, MonitorIcon, TabletIcon } from './icons.js';
 import {
   Badge,
+  Button,
   Card,
   ErrorText,
   inputBaseClass,
@@ -111,6 +113,8 @@ function CourtCard({ entry, courts }: { entry: CourtBoardDto; courts: CourtInfo[
   const n = entry.court.number;
   const status = courtStatus(entry);
   const current = entry.current;
+  const [unloading, setUnloading] = useState(false);
+  const unloadable = current !== null && current.progress !== 'completed';
 
   return (
     <section className="flex flex-col rounded-2xl border border-neutral-800 bg-neutral-900 shadow-sm shadow-black/20">
@@ -155,6 +159,26 @@ function CourtCard({ entry, courts }: { entry: CourtBoardDto; courts: CourtInfo[
                   {current.progress === 'decided' && ' · waiting for the operator to confirm'}
                 </p>
               )}
+            {unloadable &&
+              (unloading ? (
+                <div className="mt-3 flex flex-col gap-2">
+                  <ReturnToQueueForm
+                    matchId={current.match.id}
+                    onDone={() => setUnloading(false)}
+                  />
+                  <div>
+                    <Button size="sm" tone="ghost" onClick={() => setUnloading(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3">
+                  <Button size="sm" onClick={() => setUnloading(true)}>
+                    Return to queue…
+                  </Button>
+                </div>
+              ))}
           </div>
         ) : (
           <p className="rounded-xl border border-dashed border-neutral-800 px-4 py-5 text-center text-sm text-neutral-500">

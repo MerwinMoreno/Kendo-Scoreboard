@@ -12,13 +12,13 @@ import {
   type SideView,
   type TeamView,
 } from '@kendo/shared';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConnectionBadge } from '../components/ConnectionBadge.js';
 import type { CourtConnection } from '../realtime/court-connection.js';
 import { useCourt, useServerNow } from '../realtime/hooks.js';
 
 const TECHNIQUE_LABELS = { men: 'Men', kote: 'Kote', do: 'Do', tsuki: 'Tsuki' } as const;
-type Dialog = null | 'complete' | 'declare' | 'setTime' | 'daihyosen';
+type Dialog = null | 'complete' | 'declare' | 'setTime' | 'daihyosen' | 'unload';
 
 export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
   const { view, connection } = useCourt(courtNumber, 'operator');
@@ -68,7 +68,14 @@ export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
             </span>
           )}
         </div>
-        <ConnectionBadge status={view.status} />
+        <div className="flex items-center gap-3">
+          {match && !match.completed && (
+            <HoldButton disabled={disabled} onHold={() => setDialog('unload')}>
+              Return to queue…
+            </HoldButton>
+          )}
+          <ConnectionBadge status={view.status} />
+        </div>
       </header>
 
       {error && (
@@ -126,6 +133,15 @@ export function OperatorScreen({ courtNumber }: { courtNumber: number }) {
           onCancel={() => setDialog(null)}
           onConfirm={async (red, white) => {
             if (await send({ type: 'startDaihyosen', red, white })) setDialog(null);
+          }}
+        />
+      )}
+      {match && dialog === 'unload' && (
+        <ReturnToQueueDialog
+          disabled={disabled}
+          onCancel={() => setDialog(null)}
+          onConfirm={async (reason) => {
+            if (await send({ type: 'returnToQueue', reason })) setDialog(null);
           }}
         />
       )}
@@ -584,6 +600,120 @@ function DeclareDialog({
         disabled={disabled || side === null || reason.trim() === ''}
         onCancel={onCancel}
         onConfirm={() => side && onConfirm(side, resultType, reason.trim())}
+      />
+    </Modal>
+  );
+}
+
+const HOLD_MS = 1_000;
+
+/**
+ * Opens only after being held down for HOLD_MS, so a stray tap during scoring does
+ * nothing but show how to use it. Keyboard activation opens it directly.
+ */
+function HoldButton({
+  disabled,
+  onHold,
+  children,
+}: {
+  disabled: boolean;
+  onHold: () => void;
+  children: ReactNode;
+}) {
+  const [holding, setHolding] = useState(false);
+  const [hint, setHint] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!hint) return;
+    const id = setTimeout(() => setHint(false), 2_500);
+    return () => clearTimeout(id);
+  }, [hint]);
+
+  const start = () => {
+    if (disabled) return;
+    setHint(false);
+    setHolding(true);
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      setHolding(false);
+      onHold();
+    }, HOLD_MS);
+  };
+  // Released (or slid off) before the hold finished.
+  const cancel = () => {
+    if (timer.current === undefined) return;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    setHolding(false);
+    setHint(true);
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onPointerDown={start}
+      onPointerUp={cancel}
+      onPointerLeave={cancel}
+      onPointerCancel={cancel}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => e.detail === 0 && onHold()}
+      className="relative min-h-12 touch-none overflow-hidden rounded-lg bg-neutral-800 px-3 text-lg font-semibold select-none disabled:opacity-40"
+    >
+      <span
+        aria-hidden
+        className="absolute inset-y-0 left-0 bg-amber-500/40"
+        style={{
+          width: holding ? '100%' : '0%',
+          transition: holding ? `width ${HOLD_MS}ms linear` : 'none',
+        }}
+      />
+      <span className="relative">{hint ? 'Hold to return to queue' : children}</span>
+    </button>
+  );
+}
+
+const UNLOAD_PRESETS = ['Loaded by mistake', 'Player not ready', 'Wrong lineup'];
+
+function ReturnToQueueDialog({
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  disabled: boolean;
+  onCancel: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState('');
+  return (
+    <Modal title="Return to queue?" onCancel={onCancel}>
+      <p className="text-lg text-amber-300">
+        The match goes back to the front of this court's queue. Any points, hansoku and time
+        recorded so far are cleared; it starts fresh when loaded again.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {UNLOAD_PRESETS.map((r) => (
+          <SmallButton key={r} onClick={() => setReason(r)}>
+            {r}
+          </SmallButton>
+        ))}
+      </div>
+      <label className="flex flex-col gap-1">
+        <span className="text-sm text-neutral-400">Reason (required)</span>
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          maxLength={500}
+          className="rounded-lg bg-neutral-800 px-3 py-3 text-lg"
+        />
+      </label>
+      <DialogActions
+        confirmLabel="Return to queue"
+        disabled={disabled || reason.trim() === ''}
+        onCancel={onCancel}
+        onConfirm={() => onConfirm(reason.trim())}
       />
     </Modal>
   );

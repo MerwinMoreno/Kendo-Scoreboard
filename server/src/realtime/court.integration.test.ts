@@ -220,6 +220,51 @@ describe('operator commands', () => {
     ).toMatchObject({ ok: true });
   });
 
+  it('returns an unfinished match to the front of the queue with its scores cleared', async () => {
+    const { c, matchId, snapshot } = await operatorWithLoadedMatch();
+    const second = snapshot.queue[1]!.id;
+    await send(c, matchId, { type: 'score', side: 'red', technique: 'men' });
+    await send(c, matchId, { type: 'startTimer' });
+
+    const cleared = nextState(c, (s) => s.current === null);
+    expect(await send(c, matchId, { type: 'returnToQueue', reason: 'Loaded by mistake' })).toEqual({
+      ok: true,
+      data: undefined,
+    });
+    const s = await cleared;
+    expect(s.queue.map((m) => m.id)).toEqual([matchId, second, snapshot.queue[2]!.id]);
+    expect(app.db.select().from(matches).where(eq(matches.id, matchId)).get()).toMatchObject({
+      status: 'on_deck',
+      queuePosition: 0,
+    });
+
+    // The court is free: another match can go on, and the returned one later starts clean.
+    expect(
+      await c.emitWithAck('match:load', { matchId: second, clientCmdId: cmdId() }),
+    ).toMatchObject({ ok: true });
+    const admin = (id: number) =>
+      app.fastify.inject({
+        method: 'POST',
+        url: `/api/matches/${id}/return-to-queue`,
+        payload: { reason: 'Wrong court order' },
+      });
+    expect((await admin(matchId)).statusCode).toBe(409); // waiting, not on court
+    expect((await admin(second)).statusCode).toBe(200);
+    expect(await c.emitWithAck('match:load', { matchId, clientCmdId: cmdId() })).toMatchObject({
+      ok: true,
+    });
+    const { snapshot: reloaded } = await joinCourt('display');
+    expect(reloaded.current?.match.id).toBe(matchId);
+    expect(bout(reloaded).points).toEqual([]);
+    expect(bout(reloaded).timer.running).toBe(false);
+
+    const log = await app.fastify.inject({ url: `/api/matches/${matchId}/log` });
+    const texts = (log.json().data.events as { text: string }[]).map((e) => e.text);
+    expect(texts).toContain(
+      'Operator returned the match to the queue; its scores were cleared (Loaded by mistake)',
+    );
+  });
+
   it('rejects loading a match queued on another court', async () => {
     const other = await joinCourt('operator', 2);
     const op = await joinCourt('operator', 1);

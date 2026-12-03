@@ -36,6 +36,8 @@ export type MatchCommand =
       boutCount?: number;
       lineup?: Lineup | null;
     }
+  /** Take an unfinished match off its court and clear its scores. */
+  | { type: 'unload'; by: 'admin' | 'operator'; note: string }
   | { type: 'score'; side: Side; technique: Technique }
   | { type: 'hansoku'; side: Side }
   | { type: 'startTimer' }
@@ -149,6 +151,14 @@ export function decide(state: MatchState, cmd: MatchCommand, now: number): Decid
         ? { kind: 'players_changed', before: cmd.before, after: cmd.after, note: cmd.note }
         : { kind: 'lineup_changed', before: cmd.before, after: cmd.after, note: cmd.note },
     );
+    return batch.result();
+  }
+
+  if (cmd.type === 'unload') {
+    if (state.completed || state.override)
+      return fail('MATCH_COMPLETED', 'Match is already completed');
+    if (!state.loaded) return fail('NOT_LOADED', 'No match is loaded');
+    batch.add('match_unloaded', { by: cmd.by, note: cmd.note });
     return batch.result();
   }
 

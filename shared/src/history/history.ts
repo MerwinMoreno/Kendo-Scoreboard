@@ -73,6 +73,8 @@ function describeOne(e: MatchEvent, ctx: EventContext, bySeq: Map<number, MatchE
       const bouts = e.payload.format === 'team' ? `, ${e.payload.boutCount} bouts` : '';
       return `Match loaded${n ? ` on court ${n}` : ''} (${formatClock(e.payload.rules.matchTimeMs)}, first to ${e.payload.rules.pointsToWin}${bouts})`;
     }
+    case 'match_unloaded':
+      return `${e.payload.by === 'admin' ? 'Admin' : 'Operator'} returned the match to the queue; its scores were cleared (${e.payload.note})`;
     case 'point_scored':
       return `${who(ctx, e.payload.side)} scored ${TECHNIQUE_NAMES[e.payload.technique]}`;
     case 'hansoku_given':

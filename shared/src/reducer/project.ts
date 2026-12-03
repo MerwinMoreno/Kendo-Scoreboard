@@ -74,6 +74,10 @@ export function applyEvent(state: MatchState, e: MatchEvent): MatchState {
       };
     }
 
+    // Back in the queue: everything scored so far stops counting; a reload starts clean.
+    case 'match_unloaded':
+      return initialMatchState();
+
     case 'point_scored':
       return bout((b) => ({
         ...b,
