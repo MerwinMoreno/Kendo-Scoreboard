@@ -113,7 +113,8 @@ const PAGES: Record<Tab, { title: string; description: string }> = {
   },
   brackets: {
     title: 'Brackets',
-    description: 'Entrants, seeding and the draw for each division. Click a match to edit it.',
+    description:
+      'Entrants, seeding, the draw and team pools for each division. Click a match to edit it.',
   },
   matches: {
     title: 'Matches',
@@ -268,6 +269,7 @@ function Admin() {
                   players={data.players}
                   teams={data.teams}
                   matches={data.matches}
+                  courts={t.courts}
                   version={version}
                 />
               ) : tab === 'matches' ? (
@@ -283,13 +285,7 @@ function Admin() {
               ) : tab === 'players' ? (
                 <PlayersTab players={data.players} version={version} />
               ) : tab === 'teams' ? (
-                <TeamsTab
-                  divisions={data.divisions}
-                  players={data.players}
-                  teams={data.teams}
-                  matches={data.matches}
-                  courts={t.courts}
-                />
+                <TeamsTab divisions={data.divisions} players={data.players} teams={data.teams} />
               ) : tab === 'divisions' ? (
                 <DivisionsTab divisions={data.divisions} />
               ) : (

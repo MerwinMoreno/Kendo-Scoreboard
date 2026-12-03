@@ -4,6 +4,7 @@ import {
   layoutKnockout,
   type AdminMatchDto,
   type BracketDto,
+  type CourtInfo,
   type DivisionDto,
   type EntryDto,
   type KnockoutLayout,
@@ -15,7 +16,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { MatchEditor } from './MatchEditor.js';
 import { ReportButtons } from './ReportButtons.js';
-import { PoolTable } from './TeamsTab.js';
+import { CreatePool, PoolTable } from './Pools.js';
 import {
   Button,
   Card,
@@ -33,12 +34,14 @@ export function BracketsTab({
   players,
   teams,
   matches,
+  courts,
   version,
 }: {
   divisions: DivisionDto[];
   players: PlayerDto[];
   teams: TeamDto[];
   matches: AdminMatchDto[];
+  courts: CourtInfo[];
   version: number;
 }) {
   const [divisionId, setDivisionId] = useState<number | null>(null);
@@ -71,6 +74,7 @@ export function BracketsTab({
         division={selected}
         players={players}
         teams={teams}
+        courts={courts}
         handMade={matches.filter((m) => m.divisionId === selected.id && m.bracketId === null)}
         version={version}
       />
@@ -82,12 +86,14 @@ function DivisionBracket({
   division,
   players,
   teams,
+  courts,
   handMade,
   version,
 }: {
   division: DivisionDto;
   players: PlayerDto[];
   teams: TeamDto[];
+  courts: CourtInfo[];
   /** Matches made on the Matches or Teams page rather than by generating a bracket. */
   handMade: AdminMatchDto[];
   version: number;
@@ -125,16 +131,38 @@ function DivisionBracket({
   );
 
   const team = division.format === 'team';
+  const divisionTeams = teams.filter((t) => t.divisionId === division.id);
+  const poolCount = new Set(handMade.map((m) => m.pool).filter((p) => p !== null)).size;
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(18rem,24rem)_1fr]">
-      <EntrantsCard
-        division={division}
-        entries={entries}
-        players={players}
-        locked={bracket !== null}
-        mode={mode}
-      />
+      <div className="flex min-w-0 flex-col gap-4">
+        <EntrantsCard
+          division={division}
+          entries={entries}
+          players={players}
+          locked={bracket !== null}
+          mode={mode}
+        />
+        {team && (
+          <Card
+            title="Add a pool"
+            subtitle="A round robin: every team in the pool fights every other. Ranked by match points (win 2, hikiwake 1), then bout wins, then ippon. A pool match level on wins and ippon may end in hikiwake."
+          >
+            {divisionTeams.length < 3 ? (
+              <Empty>A pool needs at least 3 teams.</Empty>
+            ) : (
+              <CreatePool
+                key={poolCount}
+                division={division}
+                teams={divisionTeams}
+                courts={courts}
+                nextName={`Pool ${String.fromCharCode(65 + poolCount)}`}
+              />
+            )}
+          </Card>
+        )}
+      </div>
       <div className="flex min-w-0 flex-col gap-4">
         <Card
           title={bracket ? `Bracket · ${bracket.size} places` : 'Bracket'}
